@@ -33,35 +33,35 @@ export default async function handler(req,res){
    await say(chatId,"Твой Telegram ID: "+userId);
   }else if(text.startsWith("/allow")){
    if(!admin)return await say(chatId,"⛔ Только администратор может выдавать доступ.");
-   const target=text.split(/\\s+/)[1];
-   if(!target||!/^\\d+$/.test(target))return await say(chatId,"Формат: /allow 123456789");
+   const target=text.split(/\s+/)[1];
+   if(!target||!/^\d+$/.test(target))return await say(chatId,"Формат: /allow 123456789");
    const users=await addAllowedUser(target);
    await say(chatId,"✅ Доступ разрешён для ID "+target+". Всего допущено: "+users.length);
   }else if(text.startsWith("/revoke")){
    if(!admin)return await say(chatId,"⛔ Только администратор может отзывать доступ.");
-   const target=text.split(/\\s+/)[1];
-   if(!target||!/^\\d+$/.test(target))return await say(chatId,"Формат: /revoke 123456789");
+   const target=text.split(/\s+/)[1];
+   if(!target||!/^\d+$/.test(target))return await say(chatId,"Формат: /revoke 123456789");
    if(target===userId)return await say(chatId,"Нельзя удалить собственный доступ администратора.");
    const users=await removeAllowedUser(target);
    await say(chatId,"🚫 Доступ отозван для ID "+target+". Осталось допущено: "+users.length);
   }else if(text==="/users"){
    if(!admin)return await say(chatId,"⛔ Список пользователей доступен только администратору.");
    const users=await getAllowedUsers();
-   await say(chatId,users.length?"👥 Допущенные Telegram ID:\\n"+users.map((id,i)=>(i+1)+". "+id).join("\\n"):"Список пользователей пуст.");
+   await say(chatId,users.length?"👥 Допущенные Telegram ID:\n"+users.map((id,i)=>(i+1)+". "+id).join("\n"):"Список пользователей пуст.");
   }else if(text==="/start"||text==="/help"){
-   await say(chatId,"🛒 Магнит Хантер\\n\\n/add Москва, улица Ленина, 10 — добавить магазин\\n/stores — список магазинов\\n/delete 1 — удалить магазин\\n/scan — подсказка по проверке\\n/id — мой Telegram ID\\n/help — помощь"+(admin?"\\n/admin — панель администратора":"")+"\\n\\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
+   await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
   }else if(text.startsWith("/add")){
-   const address=text.replace(/^\\/add\\s*/i,"").trim();
+   const address=text.replace(/^\/add\s*/i,"").trim();
    if(!address)return await say(chatId,"Укажи адрес. Пример: /add Москва, улица Ленина, 10");
    const store=await findStoreByAddress(address),stores=await getStores(chatId);
    if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
    stores.push(store);await setStores(chatId,stores);
-   await say(chatId,"✅ Магазин добавлен:\\n"+store.address+"\\nКод: "+store.storeCode+"\\nТип каталога: "+(store.storeType||"express"));
+   await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
   }else if(text==="/stores"){
    const stores=await getStores(chatId);
-   await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\\n"):"Магазинов пока нет. Добавь через /add адрес");
+   await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\n"):"Магазинов пока нет. Добавь через /add адрес");
   }else if(text.startsWith("/delete")){
-   const i=Number(text.split(/\\s+/)[1])-1,stores=await getStores(chatId);
+   const i=Number(text.split(/\s+/)[1])-1,stores=await getStores(chatId);
    if(!Number.isInteger(i)||i<0||i>=stores.length)return await say(chatId,"Укажи номер из /stores. Например /delete 1");
    const removed=stores.splice(i,1)[0];await setStores(chatId,stores);await say(chatId,"Удалён магазин: "+removed.address);
   }else if(text==="/scan"){
