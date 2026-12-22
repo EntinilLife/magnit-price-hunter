@@ -20,6 +20,9 @@ async function processJob(chatId,jobId){
     job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
    }
    const rank=(a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0);
+   const storeProducts=job.products.filter(p=>String(p.storeCode)===String(store.storeCode)).sort(rank).slice(0,5);
+   if(!Array.isArray(job.storeTops))job.storeTops=[];
+   job.storeTops.push({storeAddress:store.address,storeCode:store.storeCode,products:storeProducts});
    job.products.sort(rank);
    if(job.products.length>30)job.products.length=30;
    const failed=(result.categoryStats||[]).filter(c=>c.error);
@@ -45,7 +48,19 @@ async function processJob(chatId,jobId){
   if(message)await send(chatId,message);
   if(job.errors.length)await send(chatId,"⚠️ Не все данные удалось получить:\n"+job.errors.slice(0,8).join("\n"));
  }
- job.status="done";job.finishedAt=Date.now();job.products=[];await setJson(key,job);await setJson(activeKey,null);
+ const storeTops=Array.isArray(job.storeTops)?job.storeTops:[];
+ if(storeTops.length){
+  let report=(job.mode==="profitable"?"\\n\\n🔥 ОТДЕЛЬНЫЙ ТОП ПО КАЖДОМУ МАГАЗИНУ":"\\n\\n🏪 ОТДЕЛЬНЫЙ ТОП ПО КАЖДОМУ МАГАЗИНУ")+"\\nВ каждом магазине — до 5 лучших позиций. Адрес указан полностью.\\n";
+  for(const entry of storeTops){
+   const header="\\n\\n📍 "+entry.storeAddress+"\\nКод магазина: "+entry.storeCode;
+   const items=entry.products.length?entry.products.map((p,i)=>{const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo;}).join("\\n"):"Подходящих товаров не найдено.";
+   const block=header+"\\n"+items;
+   if((report+"\\n"+block).length>3400){await send(chatId,report);report="🏪 ПРОДОЛЖЕНИЕ ТОПа по магазинам\\n";}
+   report+=block;
+  }
+  if(report.trim())await send(chatId,report);
+ }
+ job.status="done";job.finishedAt=Date.now();job.products=[];job.storeTops=[];await setJson(key,job);await setJson(activeKey,null);
 }
 export default async function handler(req,res){
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
