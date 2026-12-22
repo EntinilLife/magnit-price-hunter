@@ -1,8 +1,9 @@
+const env = () => globalThis.__MAGNIT_ENV || (typeof process !== "undefined" ? process.env : {});
 import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
 import {findStoreByAddress,scanStore} from "../lib/magnit.js";
 
 async function telegram(method,body){
- const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{
+ const r=await fetch("https://api.telegram.org/bot"+env().TELEGRAM_BOT_TOKEN+"/"+method,{
   method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(3000)
  });
  const d=await r.json();
@@ -42,7 +43,7 @@ async function say(chatId,text,extra={}){
  return results;
 }
 function isAdmin(user){
- const configured=(process.env.ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
+ const configured=(env().ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
  return !!configured&&String(user?.username||"").toLowerCase()===configured;
 }
 function parseCommand(message){
@@ -64,8 +65,8 @@ function help(admin){
 export default async function handler(req,res){
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
- if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Bot/storage is not configured");
- const secret=process.env.TELEGRAM_WEBHOOK_SECRET;
+ if(!env().TELEGRAM_BOT_TOKEN||!env().UPSTASH_REDIS_REST_URL||!env().UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Bot/storage is not configured");
+ const secret=env().TELEGRAM_WEBHOOK_SECRET;
  if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
  let stage="read_update";
  try{
