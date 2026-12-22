@@ -1,4 +1,4 @@
-import {getChats,getStores,getSeen,setSeen} from "../lib/storage.js";
+import {getChats,getStores,getSeen,setSeen,getAllowedUsers} from "../lib/storage.js";
 import {scanStore,searchStoreProducts,getProductStoreDetails} from "../lib/magnit.js";
 async function send(chatId,text){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true})});
@@ -10,7 +10,9 @@ export default async function handler(req,res){
  if(!process.env.TELEGRAM_BOT_TOKEN)return res.status(500).send("Telegram token missing");
  const stats={chats:0,stores:0,categoryCount:0,pagesScanned:0,reconciliationPages:0,products:0,alerts:0,categoryDetails:[],storeSummaries:[],errors:[]};
  try{
-  const chats=await getChats();stats.chats=chats.length;
+  const allowed=new Set(await getAllowedUsers());
+  const chats=(await getChats()).filter(id=>allowed.has(String(id)));
+  stats.chats=chats.length;
   for(const chatId of chats){
    for(const store of await getStores(chatId)){
     stats.stores++;
@@ -25,26 +27,12 @@ export default async function handler(req,res){
      let mayonnaiseSearch={term:"майонез",totalCount:null,returned:0,products:[],error:null};
      try{
       const found=await searchStoreProducts(store,"майонез");
-      mayonnaiseSearch={term:found.term,totalCount:found.totalCount,returned:found.returned,products:found.products.map(p=>({name:p.name,price:p.price})) ,error:null};
+      mayonnaiseSearch={term:found.term,totalCount:found.totalCount,returned:found.returned,products:found.products.map(p=>({name:p.name,price:p.price})),error:null};
      }catch(e){mayonnaiseSearch.error=e.message;}
      let specificProductCheck={productId:"1000422623",storeCode:String(store.storeCode),storeType:store.storeType||"express",catalogType:"2",data:null,error:null};
-     try{
-      specificProductCheck.data=await getProductStoreDetails(store,"1000422623");
-     }catch(e){specificProductCheck.error=e.message;}
-     stats.storeSummaries.push({
-      store:store.address,
-      productsScanned:result.products.length,
-      minPrice:sortedProducts.length?sortedProducts[0].price:null,
-      cheapestProduct:sortedProducts.length?{name:sortedProducts[0].name,price:sortedProducts[0].price}:null,
-      lowPriceCount:lowPriceProducts.length,
-      lowPriceProducts,
-      mayonnaiseSearch,
-      specificProductCheck
-     });
-     for(const c of result.categoryStats||[]){
-      stats.categoryDetails.push({store:store.address,...c});
-      if(c.error)stats.errors.push(store.address+" / "+c.name+": "+c.error);
-     }
+     try{specificProductCheck.data=await getProductStoreDetails(store,"1000422623");}catch(e){specificProductCheck.error=e.message;}
+     stats.storeSummaries.push({store:store.address,productsScanned:result.products.length,minPrice:sortedProducts.length?sortedProducts[0].price:null,cheapestProduct:sortedProducts.length?{name:sortedProducts[0].name,price:sortedProducts[0].price}:null,lowPriceCount:lowPriceProducts.length,lowPriceProducts,mayonnaiseSearch,specificProductCheck});
+     for(const c of result.categoryStats||[]){stats.categoryDetails.push({store:store.address,...c});if(c.error)stats.errors.push(store.address+" / "+c.name+": "+c.error);}
      for(const p of result.products){
       const qualifies=(p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
       if(!qualifies)continue;

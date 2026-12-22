@@ -1,10 +1,14 @@
-import {addChat,getStores,setStores} from "../lib/storage.js";
+import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers} from "../lib/storage.js";
 import {findStoreByAddress} from "../lib/magnit.js";
 async function telegram(method,body){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
  const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram API error");return d;
 }
 async function say(chatId,text){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true});}
+function isAdmin(user){
+ const configured=(process.env.ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
+ return !!configured&&String(user?.username||"").toLowerCase()===configured;
+}
 export default async function handler(req,res){
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
@@ -12,11 +16,40 @@ export default async function handler(req,res){
  const secret=process.env.TELEGRAM_WEBHOOK_SECRET;
  if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
  try{
-  const m=req.body?.message,chatId=m?.chat?.id,text=(m?.text||"").trim();
+  const m=req.body?.message,chatId=m?.chat?.id,user=m?.from,text=(m?.text||"").trim();
   if(!chatId||!text)return res.status(200).send("OK");
+  const admin=isAdmin(user),userId=String(user?.id||chatId);
+  if(admin)await addAllowedUser(userId);
+  const allowed=(await getAllowedUsers()).includes(userId);
+  if(!admin&&!allowed){
+   await say(chatId,"🔒 Доступ закрыт. Попроси администратора добавить твой Telegram ID: "+userId);
+   return res.status(200).send("OK");
+  }
   await addChat(chatId);
-  if(text==="/start"||text==="/help"){
-   await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/help — помощь\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
+  if(text==="/admin"||text==="/admin help"){
+   if(!admin)return await say(chatId,"⛔ Эта команда доступна только администратору.");
+   await say(chatId,"🛡 Админ-панель Магнит Хантер\n\n/allow 123456789 — разрешить доступ по Telegram ID\n/revoke 123456789 — закрыть доступ\n/users — список пользователей\n\nУзнать свой ID пользователь может командой /id.");
+  }else if(text==="/id"){
+   await say(chatId,"Твой Telegram ID: "+userId);
+  }else if(text.startsWith("/allow")){
+   if(!admin)return await say(chatId,"⛔ Только администратор может выдавать доступ.");
+   const target=text.split(/\s+/)[1];
+   if(!target||!/^\d+$/.test(target))return await say(chatId,"Формат: /allow 123456789");
+   const users=await addAllowedUser(target);
+   await say(chatId,"✅ Доступ разрешён для ID "+target+". Всего допущено: "+users.length);
+  }else if(text.startsWith("/revoke")){
+   if(!admin)return await say(chatId,"⛔ Только администратор может отзывать доступ.");
+   const target=text.split(/\s+/)[1];
+   if(!target||!/^\d+$/.test(target))return await say(chatId,"Формат: /revoke 123456789");
+   if(target===userId)return await say(chatId,"Нельзя удалить собственный доступ администратора.");
+   const users=await removeAllowedUser(target);
+   await say(chatId,"🚫 Доступ отозван для ID "+target+". Осталось допущено: "+users.length);
+  }else if(text==="/users"){
+   if(!admin)return await say(chatId,"⛔ Список пользователей доступен только администратору.");
+   const users=await getAllowedUsers();
+   await say(chatId,users.length?"👥 Допущенные Telegram ID:\n"+users.map((id,i)=>(i+1)+". "+id).join("\n"):"Список пользователей пуст.");
+  }else if(text==="/start"||text==="/help"){
+   await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
   }else if(text.startsWith("/add")){
    const address=text.replace(/^\/add\s*/i,"").trim();
    if(!address)return await say(chatId,"Укажи адрес. Пример: /add Москва, улица Ленина, 10");
