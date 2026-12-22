@@ -65,7 +65,11 @@ function help(admin){
 export default async function handler(req,res){
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
- if(!env().TELEGRAM_BOT_TOKEN||!env().UPSTASH_REDIS_REST_URL||!env().UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Bot/storage is not configured");
+ const missingBindings=["TELEGRAM_BOT_TOKEN","UPSTASH_REDIS_REST_URL","UPSTASH_REDIS_REST_TOKEN"].filter(name=>!env()[name]);
+ if(missingBindings.length){
+  console.error("[webhook] missing runtime bindings: "+missingBindings.join(", "));
+  return res.status(500).send("Bot/storage is not configured");
+ }
  const secret=env().TELEGRAM_WEBHOOK_SECRET;
  if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
  let stage="read_update";
