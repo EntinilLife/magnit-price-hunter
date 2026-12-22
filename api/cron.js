@@ -1,5 +1,5 @@
 import {getChats,getStores,getSeen,setSeen} from "../lib/storage.js";
-import {scanStore,searchStoreProducts} from "../lib/magnit.js";
+import {scanStore,searchStoreProducts,getProductStoreDetails} from "../lib/magnit.js";
 async function send(chatId,text){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true})});
  const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
@@ -27,6 +27,10 @@ export default async function handler(req,res){
       const found=await searchStoreProducts(store,"майонез");
       mayonnaiseSearch={term:found.term,totalCount:found.totalCount,returned:found.returned,products:found.products.map(p=>({name:p.name,price:p.price})) ,error:null};
      }catch(e){mayonnaiseSearch.error=e.message;}
+     let specificProductCheck={productId:"1000422623",storeCode:String(store.storeCode),storeType:store.storeType||"express",catalogType:"2",data:null,error:null};
+     try{
+      specificProductCheck.data=await getProductStoreDetails(store,"1000422623");
+     }catch(e){specificProductCheck.error=e.message;}
      stats.storeSummaries.push({
       store:store.address,
       productsScanned:result.products.length,
@@ -34,7 +38,8 @@ export default async function handler(req,res){
       cheapestProduct:sortedProducts.length?{name:sortedProducts[0].name,price:sortedProducts[0].price}:null,
       lowPriceCount:lowPriceProducts.length,
       lowPriceProducts,
-      mayonnaiseSearch
+      mayonnaiseSearch,
+      specificProductCheck
      });
      for(const c of result.categoryStats||[]){
       stats.categoryDetails.push({store:store.address,...c});
