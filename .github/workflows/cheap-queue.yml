@@ -14,20 +14,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Process queued scans until empty
         env:
-          BOT_CRON_SECRET: ${{ secrets.BOT_CRON_SECRET }}
+          CRON_SECRET: ${{ secrets.BOT_CRON_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${BOT_CRON_SECRET}" ]; then
-            echo "Missing repository Actions secret BOT_CRON_SECRET"
-            exit 1
-          fi
+          for name in CRON_SECRET TELEGRAM_BOT_TOKEN UPSTASH_REDIS_REST_URL UPSTASH_REDIS_REST_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "Missing Actions secret: $name"
+              exit 1
+            fi
+          done
           while true; do
-            response=$(curl --silent --show-error --fail --max-time 280 \
-              -X POST "https://magnit-price-hunter-bot.vercel.app/api/cheap-worker?drain=true" \
-              -H "Authorization: Bearer ${BOT_CRON_SECRET}" \
-              -H "Content-Type: application/json")
+            response=$(node scripts/drain-cheap-queue.js)
             echo "$response"
             pending=$(echo "$response" | jq -r '.pending')
             if [ "$pending" != "true" ]; then
