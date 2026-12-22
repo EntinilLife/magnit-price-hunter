@@ -1,6 +1,5 @@
-import {getJson,setJson} from "../lib/storage.js";
+import {getJson,setJson,getChats} from "../lib/storage.js";
 import {scanStore} from "../lib/magnit.js";
-import {waitUntil} from "@vercel/functions";
 
 async function send(chatId,text){
  const chars=Array.from(String(text??""));
@@ -16,8 +15,10 @@ async function processJob(chatId,jobId){
  const key="cheap_job:"+chatId+":"+jobId,activeKey="cheap_active:"+chatId;
  const job=await getJson(key,null);
  if(!job||job.status!=="running")return;
- const store=job.stores[job.index];
- if(store){
+ const startedAt=Date.now();
+ while(job.index<job.stores.length&&Date.now()-startedAt<240000){
+  const store=job.stores[job.index];
+  if(store){
   let storeProducts=[];
   try{
    const result=await scanStore(store);
@@ -43,11 +44,8 @@ async function processJob(chatId,jobId){
   await setJson(key,job);
   if(job.index%5===0)await send(chatId,"📊 Проверка: "+job.index+" из "+job.stores.length+" магазинов. Найдено товаров: "+job.scanned+".");
  }
- if(job.index<job.stores.length){
-  const next=await fetch("https://magnit-price-hunter-bot.vercel.app/api/cheap-worker",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+process.env.CRON_SECRET},body:JSON.stringify({chatId,jobId})});
-  if(!next.ok)throw new Error("Не удалось передать очередь следующему заданию: HTTP "+next.status);
-  return;
  }
+ if(job.index<job.stores.length)return {pending:true};
  const unique=new Map();
  for(const p of job.products)unique.set(String(p.storeCode)+":"+String(p.id),p);
  const ranked=[...unique.values()].sort((a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
@@ -93,8 +91,22 @@ export default async function handler(req,res){
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
  if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
  if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Worker is not configured");
- const {chatId,jobId}=req.body||{};
- if(!chatId||!jobId)return res.status(400).send("chatId and jobId required");
- res.status(202).json({ok:true,accepted:true});
- waitUntil(processJob(String(chatId),String(jobId)).catch(async e=>{console.error("[cheap-worker] "+(e?.message||String(e)));try{const key="cheap_job:"+chatId+":"+jobId;const job=await getJson(key,null);if(job){job.status="failed";job.error=e?.message||String(e);await setJson(key,job);}await setJson("cheap_active:"+chatId,null);await send(String(chatId),"❌ Проверка остановилась: "+(e?.message||"ошибка worker")+". Запусти её повторно кнопкой «Дешёвые товары».");}catch{}}));
+ if(req.body?.drain!==true)return res.status(400).json({ok:false,error:"drain:true required"});
+ try{
+  const chats=await getChats();
+  for(const chatId of chats){
+   const activeId=await getJson("cheap_active:"+chatId,null);
+   if(!activeId)continue;
+   const key="cheap_job:"+chatId+":"+activeId;
+   const job=await getJson(key,null);
+   if(!job||job.status!=="running")continue;
+   await processJob(String(chatId),String(activeId));
+   const latest=await getJson(key,null);
+   return res.status(200).json({ok:true,pending:latest?.status==="running"});
+  }
+  return res.status(200).json({ok:true,pending:false});
+ }catch(e){
+  console.error("[cheap-worker] "+(e?.message||String(e)));
+  return res.status(500).json({ok:false,error:e?.message||"worker failed"});
+ }
 }
