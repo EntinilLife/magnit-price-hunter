@@ -11,7 +11,32 @@ async function telegram(method,body){
  return d;
 }
 const MAIN_KEYBOARD={keyboard:[[{text:"🏷 Дешёвые товары"},{text:"🔥 Выгодные товары"}],[{text:"🏪 Мои магазины"}],[{text:"➕ Добавить магазин"},{text:"🗑 Удалить магазин"}],[{text:"🆔 Мой ID"},{text:"❓ Помощь"}]],resize_keyboard:true,is_persistent:true,input_field_placeholder:"Выбери действие в меню"};
-async function say(chatId,text,extra={}){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true,reply_markup:MAIN_KEYBOARD,...extra});}
+function splitTelegramText(value,max=3500){
+ const text=String(value??"");
+ const chunks=[];
+ let current="";
+ for(const line of text.split("\\n")){
+  const parts=Array.from(line);
+  if(parts.length>max){
+   if(current){chunks.push(current);current="";}
+   while(parts.length)chunks.push(parts.splice(0,max).join(""));
+   continue;
+  }
+  const candidate=current?current+"\\n"+line:line;
+  if(Array.from(candidate).length>max){if(current)chunks.push(current);current=line;}
+  else current=candidate;
+ }
+ if(current||!chunks.length)chunks.push(current||" ");
+ return chunks;
+}
+async function say(chatId,text,extra={}){
+ const chunks=splitTelegramText(text);
+ const results=[];
+ for(const chunk of chunks){
+  results.push(await telegram("sendMessage",{chat_id:chatId,text:chunk,disable_web_page_preview:true,reply_markup:MAIN_KEYBOARD,...extra}));
+ }
+ return results;
+}
 function isAdmin(user){
  const configured=(process.env.ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
  return !!configured&&String(user?.username||"").toLowerCase()===configured;
