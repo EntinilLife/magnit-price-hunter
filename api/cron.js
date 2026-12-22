@@ -8,7 +8,7 @@ export default async function handler(req,res){
  if(req.method!=="GET"&&req.method!=="POST")return res.status(405).send("Method Not Allowed");
  if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
  if(!process.env.TELEGRAM_BOT_TOKEN)return res.status(500).send("Telegram token missing");
- const stats={chats:0,stores:0,categoryCount:0,pagesScanned:0,reconciliationPages:0,products:0,alerts:0,categoryDetails:[],errors:[]};
+ const stats={chats:0,stores:0,categoryCount:0,pagesScanned:0,reconciliationPages:0,products:0,alerts:0,categoryDetails:[],storeSummaries:[],errors:[]};
  try{
   const chats=await getChats();stats.chats=chats.length;
   for(const chatId of chats){
@@ -20,6 +20,16 @@ export default async function handler(req,res){
      stats.pagesScanned+=result.pagesScanned||0;
      stats.reconciliationPages+=result.reconciliationPages||0;
      stats.products+=result.products.length;
+     const sortedProducts=[...result.products].sort((a,b)=>a.price-b.price);
+     const lowPriceProducts=sortedProducts.filter(p=>p.price>=0&&p.price<=1).map(p=>({name:p.name,price:p.price}));
+     stats.storeSummaries.push({
+      store:store.address,
+      productsScanned:result.products.length,
+      minPrice:sortedProducts.length?sortedProducts[0].price:null,
+      cheapestProduct:sortedProducts.length?{name:sortedProducts[0].name,price:sortedProducts[0].price}:null,
+      lowPriceCount:lowPriceProducts.length,
+      lowPriceProducts
+     });
      for(const c of result.categoryStats||[]){
       stats.categoryDetails.push({store:store.address,...c});
       if(c.error)stats.errors.push(store.address+" / "+c.name+": "+c.error);
