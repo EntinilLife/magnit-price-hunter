@@ -1,13 +1,32 @@
 import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
 import {findStoreByAddress} from "../lib/magnit.js";
+
 async function telegram(method,body){
- const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});
- const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram API error");return d;
+ const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{
+  method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(3000)
+ });
+ const d=await r.json();
+ if(!d.ok)throw new Error(d.description||"Telegram API error");
+ return d;
 }
 async function say(chatId,text){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true});}
 function isAdmin(user){
  const configured=(process.env.ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
  return !!configured&&String(user?.username||"").toLowerCase()===configured;
+}
+function parseCommand(message){
+ const raw=String(message?.text??message?.caption??"");
+ const trimmed=raw.trim();
+ const entity=(message?.entities||message?.caption_entities||[]).find(e=>e.type==="bot_command"&&e.offset===0);
+ const token=entity?raw.slice(0,entity.length):(trimmed.match(/^\/[^\s]+/)||[])[0]||"";
+ return {
+  raw, text:trimmed,
+  command:token?token.slice(1).split("@")[0].toLowerCase():"",
+  args:token?raw.slice(token.length).trim():""
+ };
+}
+function help(admin){
+ return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
 }
 export default async function handler(req,res){
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
@@ -15,83 +34,107 @@ export default async function handler(req,res){
  if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Bot/storage is not configured");
  const secret=process.env.TELEGRAM_WEBHOOK_SECRET;
  if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
+ let stage="read_update";
  try{
   const m=req.body?.message,chatId=m?.chat?.id,user=m?.from;
-  const rawText=String(m?.text??m?.caption??"");
-  const text=rawText.trim();
-  const botCommandEntity=(m?.entities||[]).find(e=>e.type==="bot_command"&&e.offset===0);
-  const commandToken=botCommandEntity?rawText.slice(0,botCommandEntity.length):(text.match(/^\/[^\s]+/)||[])[0]||"";
-  const command=commandToken?commandToken.slice(1).split("@")[0].toLowerCase():"";
+  const {text,command,args}=parseCommand(m);
   if(!chatId||!text)return res.status(200).send("OK");
   const admin=isAdmin(user),userId=String(user?.id||chatId);
-  if(admin)await addAllowedUser(userId);
-  const allowed=(await getAllowedUsers()).includes(userId);
-  if(!admin&&!allowed){
+  stage="check_access";
+  const allowedUsers=admin?await addAllowedUser(userId):await getAllowedUsers();
+  if(!admin&&!allowedUsers.includes(userId)){
+   stage="send_access_denied";
    await say(chatId,"🔒 Доступ закрыт. Попроси администратора добавить твой Telegram ID: "+userId);
    return res.status(200).send("OK");
   }
-  await addChat(chatId);
   const pendingKey="pending_add:"+chatId;
   if(command==="cancel"){
-   await setJson(pendingKey,null);
-   await say(chatId,"Добавление магазина отменено.");
+   stage="cancel_pending";await setJson(pendingKey,null);
+   stage="send_reply";await say(chatId,"Добавление магазина отменено.");
   }else if(!command){
+   stage="read_pending";
    const pending=await getJson(pendingKey,null);
-   if(pending&&pending.userId===userId&&Date.now()-pending.createdAt<10*60*1000){
-    await setJson(pendingKey,null);
-    const store=await findStoreByAddress(text),stores=await getStores(chatId);
-    if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
-    stores.push(store);await setStores(chatId,stores);
-    await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
+   if(!pending){
+    stage="send_reply";await say(chatId,"Чтобы добавить магазин, сначала отправь /add, затем пришли адрес отдельным сообщением. Для списка магазинов — /stores.");
+   }else if(pending.userId!==userId){
+    stage="send_reply";await say(chatId,"Добавление начал другой пользователь этого чата. Попроси его прислать адрес или отменить запрос командой /cancel.");
+   }else if(Date.now()-pending.createdAt>=10*60*1000){
+    stage="clear_expired";await setJson(pendingKey,null);
+    stage="send_reply";await say(chatId,"Запрос на добавление магазина истёк. Отправь /add ещё раз.");
+   }else{
+    stage="find_store";const store=await findStoreByAddress(text);
+    stage="read_stores";const stores=await getStores(chatId);
+    if(stores.some(s=>s.storeCode===store.storeCode)){
+     stage="send_reply";await say(chatId,"Магазин уже добавлен: "+store.address);
+    }else{
+     stores.push(store);
+     stage="save_store";await setStores(chatId,stores);
+     stage="track_chat";await addChat(chatId);
+     stage="clear_pending";await setJson(pendingKey,null);
+     stage="send_reply";await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
+    }
    }
-  }else if(text==="/admin"||text==="/admin help"){
-   if(!admin)return await say(chatId,"⛔ Эта команда доступна только администратору.");
-   await say(chatId,"🛡 Админ-панель Магнит Хантер\n\n/allow 123456789 — разрешить доступ по Telegram ID\n/revoke 123456789 — закрыть доступ\n/users — список пользователей\n\nУзнать свой ID пользователь может командой /id.");
-  }else if(text==="/id"){
-   await say(chatId,"Твой Telegram ID: "+userId);
-  }else if(text.startsWith("/allow")){
-   if(!admin)return await say(chatId,"⛔ Только администратор может выдавать доступ.");
-   const target=text.split(/\s+/)[1];
-   if(!target||!/^\d+$/.test(target))return await say(chatId,"Формат: /allow 123456789");
-   const users=await addAllowedUser(target);
-   await say(chatId,"✅ Доступ разрешён для ID "+target+". Всего допущено: "+users.length);
-  }else if(text.startsWith("/revoke")){
-   if(!admin)return await say(chatId,"⛔ Только администратор может отзывать доступ.");
-   const target=text.split(/\s+/)[1];
-   if(!target||!/^\d+$/.test(target))return await say(chatId,"Формат: /revoke 123456789");
-   if(target===userId)return await say(chatId,"Нельзя удалить собственный доступ администратора.");
-   const users=await removeAllowedUser(target);
-   await say(chatId,"🚫 Доступ отозван для ID "+target+". Осталось допущено: "+users.length);
-  }else if(text==="/users"){
-   if(!admin)return await say(chatId,"⛔ Список пользователей доступен только администратору.");
-   const users=await getAllowedUsers();
-   await say(chatId,users.length?"👥 Допущенные Telegram ID:\n"+users.map((id,i)=>(i+1)+". "+id).join("\n"):"Список пользователей пуст.");
-  }else if(text==="/start"||text==="/help"){
-   await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
+  }else if(command==="admin"){
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Эта команда доступна только администратору.");return res.status(200).send("OK");}
+   stage="send_reply";
+   await say(chatId,"🛡 Админ-панель Магнит Хантер\n\n/allow 123456789 — разрешить доступ по Telegram ID\n/revoke 123456789 — закрыть доступ\n/users — список пользователей\n\nУзнать свой ID можно командой /id.");
+  }else if(command==="id"){
+   stage="send_reply";await say(chatId,"Твой Telegram ID: "+userId);
+  }else if(command==="allow"){
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Только администратор может выдавать доступ.");return res.status(200).send("OK");}
+   if(!/^\d+$/.test(args)){stage="send_reply";await say(chatId,"Формат: /allow 123456789");return res.status(200).send("OK");}
+   stage="allow_user";const users=await addAllowedUser(args);
+   stage="send_reply";await say(chatId,"✅ Доступ разрешён для ID "+args+". Всего допущено: "+users.length);
+  }else if(command==="revoke"){
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Только администратор может отзывать доступ.");return res.status(200).send("OK");}
+   if(!/^\d+$/.test(args)){stage="send_reply";await say(chatId,"Формат: /revoke 123456789");return res.status(200).send("OK");}
+   if(args===userId){stage="send_reply";await say(chatId,"Нельзя удалить собственный доступ администратора.");return res.status(200).send("OK");}
+   stage="revoke_user";const users=await removeAllowedUser(args);
+   stage="send_reply";await say(chatId,"🚫 Доступ отозван для ID "+args+". Осталось допущено: "+users.length);
+  }else if(command==="users"){
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Список пользователей доступен только администратору.");return res.status(200).send("OK");}
+   stage="read_users";const users=await getAllowedUsers();
+   stage="send_reply";await say(chatId,users.length?"👥 Допущенные Telegram ID:\n"+users.map((id,i)=>(i+1)+". "+id).join("\n"):"Список пользователей пуст.");
+  }else if(command==="start"||command==="help"){
+   stage="send_reply";await say(chatId,help(admin));
   }else if(command==="add"){
-   const address=commandToken?rawText.slice(commandToken.length).replace(/^[\s\u200B\uFEFF]+/u,"").trim():"";
-   if(!address){
-    await setJson(pendingKey,{userId,createdAt:Date.now()});
-    return await say(chatId,"📍 Пришли следующим сообщением полный адрес магазина. Например: Московская обл, Солнечногорск, деревня Кривцово, строение 22А. Для отмены отправь /cancel.");
+   if(!args){
+    stage="save_pending";await setJson(pendingKey,{userId,createdAt:Date.now()});
+    stage="send_reply";await say(chatId,"📍 Пришли следующим сообщением полный адрес магазина. Например: Московская обл, Солнечногорск, деревня Кривцово, строение 22А. Для отмены отправь /cancel.");
+   }else{
+    stage="find_store";const store=await findStoreByAddress(args);
+    stage="read_stores";const stores=await getStores(chatId);
+    if(stores.some(s=>s.storeCode===store.storeCode)){
+     stage="send_reply";await say(chatId,"Магазин уже добавлен: "+store.address);
+    }else{
+     stores.push(store);
+     stage="save_store";await setStores(chatId,stores);
+     stage="track_chat";await addChat(chatId);
+     stage="send_reply";await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
+    }
    }
-   const store=await findStoreByAddress(address),stores=await getStores(chatId);
-   if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
-   stores.push(store);await setStores(chatId,stores);
-   await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
-  }else if(text==="/stores"){
-   const stores=await getStores(chatId);
-   await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\n"):"Магазинов пока нет. Добавь через /add адрес");
-  }else if(text.startsWith("/delete")){
-   const i=Number(text.split(/\s+/)[1])-1,stores=await getStores(chatId);
-   if(!Number.isInteger(i)||i<0||i>=stores.length)return await say(chatId,"Укажи номер из /stores. Например /delete 1");
-   const removed=stores.splice(i,1)[0];await setStores(chatId,stores);await say(chatId,"Удалён магазин: "+removed.address);
-  }else if(text==="/scan"){
-   await say(chatId,"Проверка выполняется автоматически по расписанию. Частота зависит от тарифа Vercel: на Hobby — раз в сутки, на Pro/Enterprise можно настроить чаще.");
-  }else await say(chatId,"Неизвестная команда. Напиши /help.");
+  }else if(command==="stores"){
+   stage="read_stores";const stores=await getStores(chatId);
+   stage="send_reply";await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\n"):"Магазинов пока нет. Добавь через /add адрес");
+  }else if(command==="delete"){
+   const n=Number(args)-1;
+   stage="read_stores";const stores=await getStores(chatId);
+   if(!Number.isInteger(n)||n<0||n>=stores.length){stage="send_reply";await say(chatId,"Укажи номер из /stores. Например /delete 1");}
+   else{
+    const removed=stores.splice(n,1)[0];
+    stage="save_stores";await setStores(chatId,stores);
+    stage="send_reply";await say(chatId,"Удалён магазин: "+removed.address);
+   }
+  }else if(command==="scan"){
+   stage="send_reply";await say(chatId,"Проверка выполняется автоматически по расписанию. Частота зависит от тарифа Vercel.");
+  }else{
+   stage="send_reply";await say(chatId,"Неизвестная команда. Напиши /help.");
+  }
   return res.status(200).send("OK");
  }catch(e){
-  console.error(e);const id=req.body?.message?.chat?.id;
-  if(id){try{await say(id,"Ошибка: "+e.message)}catch{}}
+  console.error("[webhook] stage="+stage+" error="+(e?.message||String(e)));
+  const id=req.body?.message?.chat?.id;
+  if(id){try{await say(id,"Не удалось выполнить запрос ("+stage+"): "+(e?.message||"неизвестная ошибка"));}catch(sendError){console.error("[webhook] reply_failed="+(sendError?.message||String(sendError)));}}
   return res.status(200).send("OK");
  }
 }
