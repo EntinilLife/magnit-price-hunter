@@ -10,7 +10,7 @@ async function telegram(method,body){
  return d;
 }
 const MAIN_KEYBOARD={keyboard:[[{text:"🏷 Дешёвые товары"},{text:"🔥 Выгодные товары"}],[{text:"🏪 Мои магазины"}],[{text:"➕ Добавить магазин"},{text:"🗑 Удалить магазин"}],[{text:"🆔 Мой ID"},{text:"❓ Помощь"}]],resize_keyboard:true,is_persistent:true,input_field_placeholder:"Выбери действие в меню"};
-function splitTelegramText(value,max=3500){
+function splitTelegramText(value,max=1500){
  const text=String(value??"");
  const chunks=[];
  let current="";
