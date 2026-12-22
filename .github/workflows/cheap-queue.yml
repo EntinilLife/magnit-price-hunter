@@ -25,10 +25,9 @@ jobs:
           fi
           while true; do
             response=$(curl --silent --show-error --fail --max-time 280 \
-              -X POST "https://magnit-price-hunter-bot.vercel.app/api/cheap-worker" \
+              -X POST "https://magnit-price-hunter-bot.vercel.app/api/cheap-worker?drain=true" \
               -H "Authorization: Bearer ${BOT_CRON_SECRET}" \
-              -H "Content-Type: application/json" \
-              --data '{"drain":true}')
+              -H "Content-Type: application/json")
             echo "$response"
             pending=$(echo "$response" | jq -r '.pending')
             if [ "$pending" != "true" ]; then
