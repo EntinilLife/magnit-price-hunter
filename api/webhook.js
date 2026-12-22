@@ -40,8 +40,14 @@ export default async function handler(req,res){
  if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
  let stage="read_update";
  try{
-  const m=req.body?.message,chatId=m?.chat?.id,user=m?.from;
+  const callback=req.body?.callback_query;
+  const m=req.body?.message||callback?.message,chatId=m?.chat?.id,user=req.body?.message?.from||callback?.from;
   let {text,command,args}=parseCommand(m);
+  if(callback){
+   text=String(callback.data||"");
+   const shopMatch=text.match(/^shop:(\d+):(\d+)$/);
+   if(shopMatch){command="shopresult";args=shopMatch[1]+":"+shopMatch[2];}
+  }
   const buttons={"🏷 Дешёвые товары":"cheap","🔥 Выгодные товары":"profitable","🏪 Мои магазины":"stores","➕ Добавить магазин":"add","🗑 Удалить магазин":"delete","🆔 Мой ID":"id","❓ Помощь":"help"};
   if(!command&&buttons[text]){command=buttons[text];args="";}
   const deleteButton=text.match(/^🗑 Удалить магазин (\d+)$/);
@@ -56,7 +62,24 @@ export default async function handler(req,res){
    return res.status(200).send("OK");
   }
   const pendingKey="pending_add:"+chatId;
-  if(command==="cancel"){
+  if(command==="shopresult"){
+   stage="answer_shop_button";
+   await telegram("answerCallbackQuery",{callback_query_id:callback.id});
+   const [jobId,indexText]=args.split(":");
+   stage="load_shop_results";
+   const result=await getJson("cheap_result:"+chatId+":"+jobId,null);
+   const index=Number(indexText),entry=result&&result.expiresAt>Date.now()&&Array.isArray(result.stores)?result.stores[index]:null;
+   if(!entry){
+    stage="send_reply";await say(chatId,"⌛ Список предложений уже устарел. Запусти новую проверку кнопкой «Выгодные товары».");
+   }else{
+    const lines=entry.products.map((p,i)=>{
+     const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";
+     return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo;
+    });
+    stage="send_shop_products";
+    await say(chatId,"🏪 ТОВАРЫ ИЗ ЭТОГО МАГАЗИНА\n📍 "+entry.storeAddress+"\nКод магазина: "+entry.storeCode+"\n\n"+lines.join("\n"));
+   }
+  }else if(command==="cancel"){
    stage="cancel_pending";await setJson(pendingKey,null);
    stage="send_reply";await say(chatId,"Добавление магазина отменено.");
   }else if(!command){
