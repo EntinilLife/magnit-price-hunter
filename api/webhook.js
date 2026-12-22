@@ -10,7 +10,7 @@ async function telegram(method,body){
  if(!d.ok)throw new Error(d.description||"Telegram API error");
  return d;
 }
-const MAIN_KEYBOARD={keyboard:[[{text:"🏷 Дешёвые товары"},{text:"🏪 Мои магазины"}],[{text:"➕ Добавить магазин"},{text:"🗑 Удалить магазин"}],[{text:"🆔 Мой ID"},{text:"❓ Помощь"}]],resize_keyboard:true,is_persistent:true,input_field_placeholder:"Выбери действие в меню"};
+const MAIN_KEYBOARD={keyboard:[[{text:"🏷 Дешёвые товары"},{text:"🔥 Выгодные товары"}],[{text:"🏪 Мои магазины"}],[{text:"➕ Добавить магазин"},{text:"🗑 Удалить магазин"}],[{text:"🆔 Мой ID"},{text:"❓ Помощь"}]],resize_keyboard:true,is_persistent:true,input_field_placeholder:"Выбери действие в меню"};
 async function say(chatId,text,extra={}){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true,reply_markup:MAIN_KEYBOARD,...extra});}
 function isAdmin(user){
  const configured=(process.env.ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
@@ -30,7 +30,7 @@ function parseCommand(message){
 
 
 function help(admin){
- return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/cheap — ТОП-30 самых дешёвых товаров во всех магазинах\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
+ return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/cheap — ТОП-30 самых дешёвых товаров во всех магазинах\n/profitable — ТОП-30 самых выгодных товаров со скидкой от 70% или ценой до 1 ₽\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
 }
 export default async function handler(req,res){
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
@@ -42,7 +42,7 @@ export default async function handler(req,res){
  try{
   const m=req.body?.message,chatId=m?.chat?.id,user=m?.from;
   let {text,command,args}=parseCommand(m);
-  const buttons={"🏷 Дешёвые товары":"cheap","🏪 Мои магазины":"stores","➕ Добавить магазин":"add","🗑 Удалить магазин":"delete","🆔 Мой ID":"id","❓ Помощь":"help"};
+  const buttons={"🏷 Дешёвые товары":"cheap","🔥 Выгодные товары":"profitable","🏪 Мои магазины":"stores","➕ Добавить магазин":"add","🗑 Удалить магазин":"delete","🆔 Мой ID":"id","❓ Помощь":"help"};
   if(!command&&buttons[text]){command=buttons[text];args="";}
   const deleteButton=text.match(/^🗑 Удалить магазин (\d+)$/);
   if(!command&&deleteButton){command="delete";args=deleteButton[1];}
@@ -121,23 +121,23 @@ export default async function handler(req,res){
      stage="send_reply";await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
     }
    }
-  }else if(command==="cheap"||command==="top"){
+  }else if(command==="cheap"||command==="top"||command==="profitable"||command==="deals"){
    stage="read_stores_for_cheap";
    const stores=await getStores(chatId);
    if(!stores.length){stage="send_reply";await say(chatId,"Сначала добавь магазины через меню «Добавить магазин».");}
    else{
-    const activeKey="cheap_active:"+chatId;
+    const mode=(command==="profitable"||command==="deals")?"profitable":"cheap";\n    const activeKey="cheap_active:"+chatId;
     const activeId=await getJson(activeKey,null);
     const activeJob=activeId?await getJson("cheap_job:"+chatId+":"+activeId,null):null;
     if(activeJob&&activeJob.status==="running"){
      stage="send_reply";await say(chatId,"⏳ Проверка уже выполняется: "+activeJob.index+" из "+activeJob.stores.length+" магазинов. Повторно запускать её не нужно.");
     }else{
      const jobId=String(Date.now());
-     const job={status:"running",chatId:String(chatId),stores,index:0,products:[],scanned:0,categories:0,errors:[],startedAt:Date.now()};
+     const job={status:"running",mode,chatId:String(chatId),stores,index:0,products:[],scanned:0,categories:0,errors:[],startedAt:Date.now()};
      stage="save_cheap_job";await setJson("cheap_job:"+chatId+":"+jobId,job);await setJson(activeKey,jobId);
      stage="schedule_cheap_worker";
      waitUntil(fetch("https://magnit-price-hunter-bot.vercel.app/api/cheap-worker",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+process.env.CRON_SECRET},body:JSON.stringify({chatId:String(chatId),jobId})}).then(async r=>{if(!r.ok)throw new Error("worker HTTP "+r.status);}).catch(async e=>{console.error("[cheap] worker kickoff failed: "+e.message);await say(chatId,"❌ Не удалось запустить проверку. Проверь CRON_SECRET в настройках Vercel.");}));
-     stage="send_reply";await say(chatId,"🔎 Запустил проверку текущего списка: "+stores.length+" магазинов. Магазины будут проверяться по одному отдельными заданиями, прогресс сохранится, а итоговый ТОП-30 придёт автоматически.");
+     stage="send_reply";await say(chatId,(mode==="profitable"?"🔥 Запустил поиск выгодных товаров (скидка от 70% или цена до 1 ₽) по ":"🔎 Запустил поиск самых дешёвых товаров по ")+stores.length+" магазинам. Проверка сохранит прогресс и пришлёт отдельный ТОП-30.");
     }
    }
   }else if(command==="cheapstatus"){
