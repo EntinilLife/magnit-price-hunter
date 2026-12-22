@@ -25,12 +25,12 @@ export default async function handler(req,res){
       if(c.error)stats.errors.push(store.address+" / "+c.name+": "+c.error);
      }
      for(const p of result.products){
-      const qualifies=p.price===1||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
+      const qualifies=(p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
       if(!qualifies)continue;
       const signature={price:p.price,oldPrice:p.oldPrice,discount:p.discount};
       const prev=await getSeen(chatId,store.storeCode,p.id);
       if(prev&&prev.price===signature.price&&prev.oldPrice===signature.oldPrice&&prev.discount===signature.discount)continue;
-      const price=p.price===1?"Цена: 1 ₽":"Цена: "+p.price.toFixed(2)+" ₽ (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+p.discount+"%)";
+      const price=p.price<=1?"Цена: "+p.price.toFixed(2)+" ₽":"Цена: "+p.price.toFixed(2)+" ₽ (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+p.discount+"%)";
       await send(chatId,"🔥 "+(prev?"Изменение цены":"НАЙДЕНА ВЫГОДА")+"\n"+p.name+"\n"+price+"\nМагазин: "+store.address+"\n"+p.url);
       await setSeen(chatId,store.storeCode,p.id,signature);stats.alerts++;
      }
