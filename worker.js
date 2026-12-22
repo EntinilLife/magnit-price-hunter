@@ -6,6 +6,7 @@ function response(status, body, contentType = "text/plain; charset=utf-8") {
 
 export default {
   async fetch(request, env) {
+    console.log("[worker] received binding names:", Object.keys(env || {}));
     const url = new URL(request.url);
     if (url.pathname !== "/api/webhook") {
       return response(404, "Not Found");
