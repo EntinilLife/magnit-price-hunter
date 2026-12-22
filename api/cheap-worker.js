@@ -92,6 +92,7 @@ export default async function handler(req,res){
  if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
  if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Worker is not configured");
  if(req.body?.drain!==true)return res.status(400).json({ok:false,error:"drain:true required"});
+ let currentChatId=null,currentJobId=null;
  try{
   const chats=await getChats();
   for(const chatId of chats){
@@ -100,13 +101,23 @@ export default async function handler(req,res){
    const key="cheap_job:"+chatId+":"+activeId;
    const job=await getJson(key,null);
    if(!job||job.status!=="running")continue;
-   await processJob(String(chatId),String(activeId));
+   currentChatId=String(chatId);currentJobId=String(activeId);
+   await processJob(currentChatId,currentJobId);
    const latest=await getJson(key,null);
    return res.status(200).json({ok:true,pending:latest?.status==="running"});
   }
   return res.status(200).json({ok:true,pending:false});
  }catch(e){
   console.error("[cheap-worker] "+(e?.message||String(e)));
+  if(currentChatId&&currentJobId){
+   try{
+    const key="cheap_job:"+currentChatId+":"+currentJobId;
+    const job=await getJson(key,null);
+    if(job){job.status="failed";job.error=e?.message||String(e);await setJson(key,job);}
+    await setJson("cheap_active:"+currentChatId,null);
+    await send(currentChatId,"❌ Проверка остановилась: "+(e?.message||"ошибка worker")+". Запусти её повторно кнопкой «Дешёвые товары».");
+   }catch(cleanupError){console.error("[cheap-worker] cleanup failed: "+(cleanupError?.message||String(cleanupError)));}
+  }
   return res.status(500).json({ok:false,error:e?.message||"worker failed"});
  }
 }
