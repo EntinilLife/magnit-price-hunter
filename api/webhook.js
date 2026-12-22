@@ -92,7 +92,7 @@ export default async function handler(req,res){
    stage="revoke_user";const users=await removeAllowedUser(args);
    stage="send_reply";await say(chatId,"🚫 Доступ отозван для ID "+args+". Осталось допущено: "+users.length);
   }else if(command==="users"){
-   if(!admin){stage="send_reply";return await say(chatId,"⛔ Список пользователей доступен только администратору.");}
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Список пользователей доступен только администратору.");return res.status(200).send("OK");}
    stage="read_users";const users=await getAllowedUsers();
    stage="send_reply";await say(chatId,users.length?"👥 Допущенные Telegram ID:\n"+users.map((id,i)=>(i+1)+". "+id).join("\n"):"Список пользователей пуст.");
   }else if(command==="start"||command==="help"){
