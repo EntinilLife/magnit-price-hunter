@@ -8,7 +8,7 @@ export default async function handler(req,res){
  if(req.method!=="GET"&&req.method!=="POST")return res.status(405).send("Method Not Allowed");
  if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
  if(!process.env.TELEGRAM_BOT_TOKEN)return res.status(500).send("Telegram token missing");
- const stats={chats:0,stores:0,categoryCount:0,pagesScanned:0,products:0,alerts:0,categoryDetails:[],errors:[]};
+ const stats={chats:0,stores:0,categoryCount:0,pagesScanned:0,reconciliationPages:0,products:0,alerts:0,categoryDetails:[],errors:[]};
  try{
   const chats=await getChats();stats.chats=chats.length;
   for(const chatId of chats){
@@ -18,6 +18,7 @@ export default async function handler(req,res){
      const result=await scanStore(store);
      stats.categoryCount+=result.categoryCount||0;
      stats.pagesScanned+=result.pagesScanned||0;
+     stats.reconciliationPages+=result.reconciliationPages||0;
      stats.products+=result.products.length;
      for(const c of result.categoryStats||[]){
       stats.categoryDetails.push({store:store.address,...c});
