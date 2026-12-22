@@ -5,6 +5,13 @@
   "compatibility_date": "2026-12-20",
   "workers_dev": true,
   "keep_vars": true,
+  "secrets": {
+    "required": [
+      "TELEGRAM_BOT_TOKEN",
+      "TELEGRAM_WEBHOOK_SECRET",
+      "UPSTASH_REDIS_REST_TOKEN"
+    ]
+  },
   "observability": {
     "enabled": true
   }
