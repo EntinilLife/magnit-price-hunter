@@ -11,9 +11,6 @@ export default {
       return response(404, "Not Found");
     }
 
-    // All requests to this Worker use the same deployment bindings.
-    // The existing Vercel handlers are adapted below without changing bot logic.
-    globalThis.__MAGNIT_ENV = env;
 
     if (request.method === "GET") {
       return response(200, "Magnit Hunter Cloudflare webhook ready");
@@ -55,7 +52,7 @@ export default {
       }
     };
 
-    await webhook(req, res);
+    await webhook(req, res, env);
     return response(statusCode, responseBody, contentType);
   }
 };
