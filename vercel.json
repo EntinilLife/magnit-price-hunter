@@ -11,6 +11,9 @@
     },
     "api/webhook.js": {
       "maxDuration": 300
+    },
+    "api/cheap-worker.js": {
+      "maxDuration": 300
     }
   }
 }
