@@ -213,7 +213,7 @@ export default async function handler(req,res){
     stage="send_reply";await say(chatId,"Выбери магазин, который нужно удалить:",{reply_markup:{keyboard:rows,resize_keyboard:true,is_persistent:true}});
    }
   }else if(command==="scan"){
-   stage="send_reply";await say(chatId,"Проверка выполняется автоматически по расписанию. Частота зависит от тарифа Vercel.");
+   stage="send_reply";await say(chatId,"Проверка выполняется автоматически каждый день в 03:00 UTC. Очередь дешёвых товаров обрабатывается примерно каждые 5 минут.");
   }else{
    stage="send_reply";await say(chatId,"Неизвестная команда. Напиши /help.");
   }
