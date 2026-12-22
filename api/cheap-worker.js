@@ -1,15 +1,28 @@
 import {getJson,setJson,getChats} from "../lib/storage.js";
 import {scanStore} from "../lib/magnit.js";
 
+async function telegramRequest(payload){
+ let lastError;
+ for(let attempt=0;attempt<3;attempt++){
+  try{
+   const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(12000)});
+   const d=await r.json();
+   if(!d.ok)throw new Error(d.description||"Telegram send failed");
+   return d;
+  }catch(e){
+   lastError=e;
+   if(attempt===2)break;
+   await new Promise(resolve=>setTimeout(resolve,500*(2**attempt)));
+  }
+ }
+ throw new Error("Telegram network error: "+(lastError?.message||"request failed"));
+}
 async function send(chatId,text){
  const chars=Array.from(String(text??""));
  const chunks=[];
  while(chars.length)chunks.push(chars.splice(0,3500).join(""));
  if(!chunks.length)chunks.push(" ");
- for(const chunk of chunks){
-  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text:chunk,disable_web_page_preview:true}),signal:AbortSignal.timeout(8000)});
-  const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
- }
+ for(const chunk of chunks)await telegramRequest({chat_id:chatId,text:chunk,disable_web_page_preview:true});
 }
 async function processJob(chatId,jobId){
  const key="cheap_job:"+chatId+":"+jobId,activeKey="cheap_active:"+chatId;
@@ -89,8 +102,7 @@ async function processJob(chatId,jobId){
    const buttons=slice.map((entry,offset)=>({text:"🏪 "+(page*pageSize+offset+1)+". "+String(entry.storeAddress||"Магазин").slice(0,36),callback_data:"shop:"+jobId+":"+(page*pageSize+offset)}));
    const keyboard=[];for(let i=0;i<buttons.length;i+=2)keyboard.push(buttons.slice(i,i+2));
    const label="🏬 Магазины с выгодными предложениями"+(pages>1?" · страница "+(page+1)+" из "+pages:"")+"\nНажми на магазин, чтобы получить только его товары:";
-   const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text:label,reply_markup:{inline_keyboard:keyboard}}),signal:AbortSignal.timeout(8000)});
-   const d=await r.json();if(!d.ok)throw new Error(d.description||"Не удалось отправить страницу кнопок магазинов");
+   await telegramRequest({chat_id:chatId,text:label,reply_markup:{inline_keyboard:keyboard}});
   }
  }else{
   await send(chatId,"🏬 Магазинов с предложениями по критериям до 1 ₽ или скидка от 70% не найдено. Для поиска таких предложений запусти «Выгодные товары».");
@@ -119,15 +131,20 @@ export default async function handler(req,res){
   return res.status(200).json({ok:true,pending:false});
  }catch(e){
   console.error("[cheap-worker] "+(e?.message||String(e)));
+  const message=e?.message||String(e);
+  if(/network error|fetch failed|timeout|timed out|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(message)){
+   console.error("[cheap-worker] temporary network failure; job remains queued for next scheduled retry");
+   return res.status(503).json({ok:false,retryable:true,pending:true,error:message});
+  }
   if(currentChatId&&currentJobId){
    try{
     const key="cheap_job:"+currentChatId+":"+currentJobId;
     const job=await getJson(key,null);
-    if(job){job.status="failed";job.error=e?.message||String(e);await setJson(key,job);}
+    if(job){job.status="failed";job.error=message;await setJson(key,job);}
     await setJson("cheap_active:"+currentChatId,null);
-    await send(currentChatId,"❌ Проверка остановилась: "+(e?.message||"ошибка worker")+". Запусти её повторно кнопкой «Дешёвые товары».");
+    await send(currentChatId,"❌ Проверка остановилась: "+message+". Запусти её повторно кнопкой «Дешёвые товары».");
    }catch(cleanupError){console.error("[cheap-worker] cleanup failed: "+(cleanupError?.message||String(cleanupError)));}
   }
-  return res.status(500).json({ok:false,error:e?.message||"worker failed"});
+  return res.status(500).json({ok:false,error:message});
  }
 }
