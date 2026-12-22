@@ -10,7 +10,8 @@ async function telegram(method,body){
  if(!d.ok)throw new Error(d.description||"Telegram API error");
  return d;
 }
-async function say(chatId,text){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true});}
+const MAIN_KEYBOARD={keyboard:[[{text:"🏷 Дешёвые товары"},{text:"🏪 Мои магазины"}],[{text:"➕ Добавить магазин"},{text:"🗑 Удалить магазин"}],[{text:"🆔 Мой ID"},{text:"❓ Помощь"}]],resize_keyboard:true,is_persistent:true,input_field_placeholder:"Выбери действие в меню"};
+async function say(chatId,text,extra={}){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true,reply_markup:MAIN_KEYBOARD,...extra});}
 function isAdmin(user){
  const configured=(process.env.ADMIN_TELEGRAM_USERNAME||"").replace(/^@/,"").toLowerCase();
  return !!configured&&String(user?.username||"").toLowerCase()===configured;
@@ -73,7 +74,9 @@ export default async function handler(req,res){
  let stage="read_update";
  try{
   const m=req.body?.message,chatId=m?.chat?.id,user=m?.from;
-  const {text,command,args}=parseCommand(m);
+  let {text,command,args}=parseCommand(m);
+  const buttons={"🏷 Дешёвые товары":"cheap","🏪 Мои магазины":"stores","➕ Добавить магазин":"add","🗑 Удалить магазин":"delete","🆔 Мой ID":"id","❓ Помощь":"help"};
+  if(!command&&buttons[text]){command=buttons[text];args="";}
   if(!chatId||!text)return res.status(200).send("OK");
   const admin=isAdmin(user),userId=String(user?.id||chatId);
   stage="check_access";
@@ -166,13 +169,15 @@ export default async function handler(req,res){
    stage="read_stores";const stores=await getStores(chatId);
    stage="send_reply";await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\n"):"Магазинов пока нет. Добавь через /add адрес");
   }else if(command==="delete"){
-   const n=Number(args)-1;
    stage="read_stores";const stores=await getStores(chatId);
-   if(!Number.isInteger(n)||n<0||n>=stores.length){stage="send_reply";await say(chatId,"Укажи номер из /stores. Например /delete 1");}
-   else{
-    const removed=stores.splice(n,1)[0];
-    stage="save_stores";await setStores(chatId,stores);
-    stage="send_reply";await say(chatId,"Удалён магазин: "+removed.address);
+   if(!stores.length){stage="send_reply";await say(chatId,"Пока нечего удалять. Сначала добавь магазин через меню.");}
+   else if(args){
+    const n=Number(args)-1;
+    if(!Number.isInteger(n)||n<0||n>=stores.length){stage="send_reply";await say(chatId,"Укажи номер из списка магазинов.");}
+    else{const removed=stores.splice(n,1)[0];stage="save_stores";await setStores(chatId,stores);stage="send_reply";await say(chatId,"🗑 Удалён магазин: "+removed.address);}
+   }else{
+    stage="save_pending_delete";await setJson("pending_delete:"+chatId,{userId,createdAt:Date.now()});
+    stage="send_reply";await say(chatId,"Какой магазин удалить? Отправь номер:\n"+stores.map((s,i)=>(i+1)+". "+s.address).join("\n"));
    }
   }else if(command==="scan"){
    stage="send_reply";await say(chatId,"Проверка выполняется автоматически по расписанию. Частота зависит от тарифа Vercel.");
