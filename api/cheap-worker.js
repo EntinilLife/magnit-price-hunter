@@ -32,7 +32,7 @@ async function processJob(chatId,jobId){
  }
  const unique=new Map();
  for(const p of job.products)unique.set(String(p.storeCode)+":"+String(p.id),p);
- const ranked=[...unique.values()].sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
+ const ranked=[...unique.values()].sort((a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
  if(!ranked.length)await send(chatId,job.errors.length?"Не удалось получить товары ни из одного магазина:\n"+job.errors.slice(0,8).join("\n"):"В выбранных магазинах товары не найдены.");
  else{
   const lines=ranked.map((p,i)=>{const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo+"\n   📍 "+p.storeAddress;});
