@@ -15,8 +15,12 @@ async function processJob(chatId,jobId){
   try{
    const result=await scanStore(store);
    job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
-   for(const p of result.products)job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
-   job.products.sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0));
+   for(const p of result.products){
+    if(job.mode==="profitable"&&!((p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price)))continue;
+    job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+   }
+   const rank=(a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0);
+   job.products.sort(rank);
    if(job.products.length>30)job.products.length=30;
    const failed=(result.categoryStats||[]).filter(c=>c.error);
    if(failed.length)job.errors.push(store.address+": ошибки в "+failed.length+" категориях");
@@ -32,11 +36,11 @@ async function processJob(chatId,jobId){
  }
  const unique=new Map();
  for(const p of job.products)unique.set(String(p.storeCode)+":"+String(p.id),p);
- const ranked=[...unique.values()].sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
+ const ranked=[...unique.values()].sort((a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
  if(!ranked.length)await send(chatId,job.errors.length?"Не удалось получить товары ни из одного магазина:\n"+job.errors.slice(0,8).join("\n"):"В выбранных магазинах товары не найдены.");
  else{
   const lines=ranked.map((p,i)=>{const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo+"\n   📍 "+p.storeAddress;});
-  let message="🏷 ТОП-"+ranked.length+" самых дешёвых товаров по всем магазинам\nПроверено товаров: "+job.scanned+" · категорий: "+job.categories+" · магазинов: "+job.stores.length+(job.errors.length?" · ошибок: "+job.errors.length:"")+"\n\n";
+  let message=(job.mode==="profitable"?"🔥 ТОП-"+ranked.length+" самых выгодных товаров (скидка от 70% или цена до 1 ₽)":"🏷 ТОП-"+ranked.length+" самых дешёвых товаров")+" по всем магазинам\nПроверено товаров: "+job.scanned+" · категорий: "+job.categories+" · магазинов: "+job.stores.length+(job.errors.length?" · ошибок: "+job.errors.length:"")+"\n\n";
   for(const line of lines){if((message+"\n"+line).length>3500){await send(chatId,message);message=line;}else message+=(message.endsWith("\n\n")?"":"\n\n")+line;}
   if(message)await send(chatId,message);
   if(job.errors.length)await send(chatId,"⚠️ Не все данные удалось получить:\n"+job.errors.slice(0,8).join("\n"));
