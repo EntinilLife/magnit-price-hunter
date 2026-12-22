@@ -29,7 +29,7 @@ async function processJob(chatId,jobId){
   }));
   for(const entry of results){
    const store=entry.store;
-   if(entry.error&&/network error|timeout|timed out|fetch failed|ECONNRESET|EAI_AGAIN|ETIMEDOUT|Magnit API (?:429|5\\d\\d)|Redis network error/i.test(entry.error)){
+   if(entry.error&&/network error|timeout|timed out|fetch failed|ECONNRESET|EAI_AGAIN|ETIMEDOUT|Magnit API (?:429|5\d\d)|Redis network error/i.test(entry.error)){
     throw new Error("Временный сбой при проверке "+(store?.address||"магазина")+": "+entry.error);
    }
    if(!store){job.index++;continue;}
@@ -122,7 +122,7 @@ export default async function handler(req,res){
   return res.status(200).json({ok:true,pending:false});
  }catch(e){
   console.error("[cheap-worker] "+(e?.message||String(e)));
-  const retryable=/network error|timeout|timed out|fetch failed|ECONNRESET|EAI_AGAIN|ETIMEDOUT|Magnit API (?:429|5\\d\\d)|Redis/i.test(e?.message||"");
+  const retryable=/network error|timeout|timed out|fetch failed|ECONNRESET|EAI_AGAIN|ETIMEDOUT|Magnit API (?:429|5\d\d)|Redis/i.test(e?.message||"");
   if(retryable){
    return res.status(503).json({ok:false,retryable:true,pending:true,error:e?.message||"temporary network error"});
   }
