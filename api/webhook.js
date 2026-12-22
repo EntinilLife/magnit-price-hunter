@@ -1,7 +1,7 @@
 import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
 import {findStoreByAddress} from "../lib/magnit.js";
 async function telegram(method,body){
- const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+ const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});
  const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram API error");return d;
 }
 async function say(chatId,text){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true});}
