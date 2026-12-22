@@ -8,6 +8,19 @@ export default {
   async fetch(request, env) {
     console.log("[worker] received binding names:", Object.keys(env || {}));
     const url = new URL(request.url);
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      const bindings = {
+        telegramBotToken: Boolean(env?.TELEGRAM_BOT_TOKEN),
+        telegramWebhookSecret: Boolean(env?.TELEGRAM_WEBHOOK_SECRET),
+        redisRestUrl: Boolean(env?.UPSTASH_REDIS_REST_URL),
+        redisRestToken: Boolean(env?.UPSTASH_REDIS_REST_TOKEN)
+      };
+      return response(
+        200,
+        JSON.stringify({ ok: Object.values(bindings).every(Boolean), bindings }),
+        "application/json; charset=utf-8"
+      );
+    }
     if (url.pathname !== "/api/webhook") {
       return response(404, "Not Found");
     }
