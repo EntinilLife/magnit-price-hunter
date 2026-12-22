@@ -1,4 +1,6 @@
-const env = () => globalThis.__MAGNIT_ENV || (typeof process !== "undefined" ? process.env : {});
+import {setRuntimeConfig} from "../lib/storage.js";
+let runtimeConfig = {};
+const env = () => runtimeConfig;
 import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
 import {findStoreByAddress,scanStore} from "../lib/magnit.js";
 
@@ -62,7 +64,9 @@ function parseCommand(message){
 function help(admin){
  return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/cheap — ТОП-30 самых дешёвых товаров во всех магазинах\n/profitable — ТОП-30 самых выгодных товаров со скидкой от 70% или ценой до 1 ₽\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
 }
-export default async function handler(req,res){
+export default async function handler(req,res,config={}){
+ runtimeConfig = config || {};
+ setRuntimeConfig(runtimeConfig);
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
  const missingBindings=["TELEGRAM_BOT_TOKEN","UPSTASH_REDIS_REST_URL","UPSTASH_REDIS_REST_TOKEN"].filter(name=>!env()[name]);
