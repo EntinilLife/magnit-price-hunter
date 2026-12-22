@@ -16,8 +16,12 @@ async function processJob(chatId,jobId){
   try{
    const result=await scanStore(store);
    job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
+   const qualifies=p=>(p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
+   const offerProducts=result.products.filter(qualifies).sort((a,b)=>(b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price).slice(0,5);
+   if(!Array.isArray(job.offerStores))job.offerStores=[];
+   job.offerStores.push({storeAddress:store.address,storeCode:store.storeCode,products:offerProducts.map(p=>({...p,storeAddress:store.address,storeCode:store.storeCode}))});
    for(const p of result.products){
-    if(job.mode==="profitable"&&!((p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price)))continue;
+    if(job.mode==="profitable"&&!qualifies(p))continue;
     job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
    }
    const rank=(a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0);
@@ -61,10 +65,7 @@ async function processJob(chatId,jobId){
   }
   if(report.trim())await send(chatId,report);
  }
- const goodStores=storeTops.map((entry,index)=>({
-  storeAddress:entry.storeAddress,storeCode:entry.storeCode,
-  products:(entry.products||[]).filter(p=>(p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price))
- })).filter(entry=>entry.products.length);
+ const goodStores=(Array.isArray(job.offerStores)?job.offerStores:[]).filter(entry=>entry.products&&entry.products.length);
  if(goodStores.length){
   await setJson("cheap_result:"+chatId+":"+jobId,{expiresAt:Date.now()+7*24*60*60*1000,mode:job.mode,stores:goodStores});
   const buttons=goodStores.map((entry,index)=>({text:"🏪 "+(index+1)+". "+entry.storeAddress.slice(0,42),callback_data:"shop:"+jobId+":"+index}));
@@ -74,7 +75,7 @@ async function processJob(chatId,jobId){
  }else{
   await send(chatId,"🏬 Магазинов с предложениями по критериям до 1 ₽ или скидка от 70% не найдено. Для поиска таких предложений запусти «Выгодные товары».");
  }
- job.status="done";job.finishedAt=Date.now();job.products=[];job.storeTops=[];await setJson(key,job);await setJson(activeKey,null);
+ job.status="done";job.finishedAt=Date.now();job.products=[];job.storeTops=[];job.offerStores=[];await setJson(key,job);await setJson(activeKey,null);
 }
 export default async function handler(req,res){
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
