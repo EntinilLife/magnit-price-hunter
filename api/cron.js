@@ -40,7 +40,7 @@ export default async function handler(req,res){
       const prev=await getSeen(chatId,store.storeCode,p.id);
       if(prev&&prev.price===signature.price&&prev.oldPrice===signature.oldPrice&&prev.discount===signature.discount)continue;
       const price=p.price<=1?"Цена: "+p.price.toFixed(2)+" ₽":"Цена: "+p.price.toFixed(2)+" ₽ (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+p.discount+"%)";
-      await send(chatId,"🔥 "+(prev?"Изменение цены":"НАЙДЕНА ВЫГОДА")+"\\n"+p.name+"\\n"+price+"\\nМагазин: "+store.address+"\\n"+p.url);
+      await send(chatId,"🔥 "+(prev?"Изменение цены":"НАЙДЕНА ВЫГОДА")+"\n"+p.name+"\n"+price+"\nМагазин: "+store.address+"\n"+p.url);
       await setSeen(chatId,store.storeCode,p.id,signature);stats.alerts++;
      }
     }catch(e){stats.errors.push(store.address+": "+e.message);}
