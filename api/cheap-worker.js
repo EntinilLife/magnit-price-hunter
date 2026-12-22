@@ -104,7 +104,10 @@ export default async function handler(req,res){
  if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
  if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
  if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Worker is not configured");
- if(req.body?.drain!==true)return res.status(400).json({ok:false,error:"drain:true required"});
+ let body=req.body;
+ if(typeof body==="string"){try{body=JSON.parse(body)}catch{body={}}}
+ const drainRequested=body?.drain===true||body?.drain==="true"||req.query?.drain==="true";
+ if(!drainRequested)return res.status(400).json({ok:false,error:"drain:true required"});
  let currentChatId=null,currentJobId=null;
  try{
   const chats=await getChats();
