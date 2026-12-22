@@ -1,4 +1,4 @@
-import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers} from "../lib/storage.js";
+import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
 import {findStoreByAddress} from "../lib/magnit.js";
 async function telegram(method,body){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
@@ -31,7 +31,20 @@ export default async function handler(req,res){
    return res.status(200).send("OK");
   }
   await addChat(chatId);
-  if(text==="/admin"||text==="/admin help"){
+  const pendingKey="pending_add:"+chatId;
+  if(command==="cancel"){
+   await setJson(pendingKey,null);
+   await say(chatId,"Добавление магазина отменено.");
+  }else if(!command){
+   const pending=await getJson(pendingKey,null);
+   if(pending&&pending.userId===userId&&Date.now()-pending.createdAt<10*60*1000){
+    await setJson(pendingKey,null);
+    const store=await findStoreByAddress(text),stores=await getStores(chatId);
+    if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
+    stores.push(store);await setStores(chatId,stores);
+    await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
+   }
+  }else if(text==="/admin"||text==="/admin help"){
    if(!admin)return await say(chatId,"⛔ Эта команда доступна только администратору.");
    await say(chatId,"🛡 Админ-панель Магнит Хантер\n\n/allow 123456789 — разрешить доступ по Telegram ID\n/revoke 123456789 — закрыть доступ\n/users — список пользователей\n\nУзнать свой ID пользователь может командой /id.");
   }else if(text==="/id"){
@@ -58,8 +71,8 @@ export default async function handler(req,res){
   }else if(command==="add"){
    const address=commandToken?rawText.slice(commandToken.length).replace(/^[\s\u200B\uFEFF]+/u,"").trim():"";
    if(!address){
-    console.error("ADD_EMPTY_ADDRESS",JSON.stringify({rawText,entities:m?.entities||[],commandToken,caption:!!m?.caption}));
-    return await say(chatId,"Не удалось прочитать адрес. Telegram передал команду: "+JSON.stringify(rawText));
+    await setJson(pendingKey,{userId,createdAt:Date.now()});
+    return await say(chatId,"📍 Пришли следующим сообщением полный адрес магазина. Например: Московская обл, Солнечногорск, деревня Кривцово, строение 22А. Для отмены отправь /cancel.");
    }
    const store=await findStoreByAddress(address),stores=await getStores(chatId);
    if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
