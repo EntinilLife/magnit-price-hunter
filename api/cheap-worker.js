@@ -50,5 +50,5 @@ export default async function handler(req,res){
  const {chatId,jobId}=req.body||{};
  if(!chatId||!jobId)return res.status(400).send("chatId and jobId required");
  res.status(202).json({ok:true,accepted:true});
- waitUntil(processJob(String(chatId),String(jobId)).catch(async e=>{console.error("[cheap-worker] "+(e?.message||String(e)));try{await send(String(chatId),"❌ Проверка остановилась: "+(e?.message||"ошибка worker")+". Запусти её повторно кнопкой «Дешёвые товары».");}catch{}}));
+ waitUntil(processJob(String(chatId),String(jobId)).catch(async e=>{console.error("[cheap-worker] "+(e?.message||String(e)));try{const key="cheap_job:"+chatId+":"+jobId;const job=await getJson(key,null);if(job){job.status="failed";job.error=e?.message||String(e);await setJson(key,job);}await setJson("cheap_active:"+chatId,null);await send(String(chatId),"❌ Проверка остановилась: "+(e?.message||"ошибка worker")+". Запусти её повторно кнопкой «Дешёвые товары».");}catch{}}));
 }
