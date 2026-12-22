@@ -1,0 +1,34 @@
+import {getChats,getStores,getSeen,setSeen} from "../lib/storage.js";
+import {scanStore} from "../lib/magnit.js";
+async function send(chatId,text){
+ const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true})});
+ const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
+}
+export default async function handler(req,res){
+ if(req.method!=="GET"&&req.method!=="POST")return res.status(405).send("Method Not Allowed");
+ if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
+ if(!process.env.TELEGRAM_BOT_TOKEN)return res.status(500).send("Telegram token missing");
+ const stats={chats:0,stores:0,products:0,alerts:0,errors:[]};
+ try{
+  const chats=await getChats();stats.chats=chats.length;
+  for(const chatId of chats){
+   for(const store of await getStores(chatId)){
+    stats.stores++;
+    try{
+     const result=await scanStore(store);stats.products+=result.products.length;
+     for(const p of result.products){
+      const qualifies=p.price===1||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
+      if(!qualifies)continue;
+      const signature={price:p.price,oldPrice:p.oldPrice,discount:p.discount};
+      const prev=await getSeen(chatId,store.storeCode,p.id);
+      if(prev&&prev.price===signature.price&&prev.oldPrice===signature.oldPrice&&prev.discount===signature.discount)continue;
+      const price=p.price===1?"Цена: 1 ₽":"Цена: "+p.price.toFixed(2)+" ₽ (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+p.discount+"%)";
+      await send(chatId,"🔥 "+(prev?"Изменение цены":"НАЙДЕНА ВЫГОДА")+"\n"+p.name+"\n"+price+"\nМагазин: "+store.address+"\n"+p.url);
+      await setSeen(chatId,store.storeCode,p.id,signature);stats.alerts++;
+     }
+    }catch(e){stats.errors.push(store.address+": "+e.message);}
+   }
+  }
+  return res.status(200).json({ok:true,...stats});
+ }catch(e){return res.status(500).json({ok:false,error:e.message,...stats});}
+}
