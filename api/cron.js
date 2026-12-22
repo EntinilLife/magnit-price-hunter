@@ -1,5 +1,5 @@
 import {getChats,getStores,getSeen,setSeen} from "../lib/storage.js";
-import {scanStore} from "../lib/magnit.js";
+import {scanStore,searchStoreProducts} from "../lib/magnit.js";
 async function send(chatId,text){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true})});
  const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
@@ -22,13 +22,19 @@ export default async function handler(req,res){
      stats.products+=result.products.length;
      const sortedProducts=[...result.products].sort((a,b)=>a.price-b.price);
      const lowPriceProducts=sortedProducts.filter(p=>p.price>=0&&p.price<=1).map(p=>({name:p.name,price:p.price}));
+     let mayonnaiseSearch={term:"майонез",totalCount:null,returned:0,products:[],error:null};
+     try{
+      const found=await searchStoreProducts(store,"майонез");
+      mayonnaiseSearch={term:found.term,totalCount:found.totalCount,returned:found.returned,products:found.products.map(p=>({name:p.name,price:p.price})) ,error:null};
+     }catch(e){mayonnaiseSearch.error=e.message;}
      stats.storeSummaries.push({
       store:store.address,
       productsScanned:result.products.length,
       minPrice:sortedProducts.length?sortedProducts[0].price:null,
       cheapestProduct:sortedProducts.length?{name:sortedProducts[0].name,price:sortedProducts[0].price}:null,
       lowPriceCount:lowPriceProducts.length,
-      lowPriceProducts
+      lowPriceProducts,
+      mayonnaiseSearch
      });
      for(const c of result.categoryStats||[]){
       stats.categoryDetails.push({store:store.address,...c});
