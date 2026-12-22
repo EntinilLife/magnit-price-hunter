@@ -28,39 +28,6 @@ function parseCommand(message){
  };
 }
 
-async function runCheapReport(chatId,stores){
- const all=[],errors=[];
- let scanned=0,categories=0;
- for(const store of stores){
-  try{
-   const result=await scanStore(store);
-   scanned+=result.products.length;
-   categories+=result.categoryCount||0;
-   for(const p of result.products)all.push({...p,storeAddress:store.address,storeCode:store.storeCode});
-   const failed=(result.categoryStats||[]).filter(c=>c.error);
-   if(failed.length)errors.push(store.address+": ошибки в "+failed.length+" категориях");
-  }catch(e){errors.push(store.address+": "+(e?.message||String(e)));}
- }
- const unique=new Map();
- for(const p of all)unique.set(String(p.storeCode)+":"+String(p.id),p);
- const ranked=[...unique.values()].sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
- if(!ranked.length){
-  await say(chatId,errors.length?"Не удалось получить товары ни из одного магазина:\n"+errors.slice(0,8).join("\n"):"В выбранных магазинах товары не найдены.");
-  return;
- }
- const lines=ranked.map((p,i)=>{
-  const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";
-  return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo+"\n   📍 "+p.storeAddress;
- });
- const header="🏷 ТОП-"+ranked.length+" самых дешёвых товаров по всем магазинам\nПроверено товаров: "+scanned+" · категорий: "+categories+" · магазинов: "+stores.length+(errors.length?" · ошибок: "+errors.length:"")+"\n\n";
- let message=header;
- for(const line of lines){
-  if((message+"\n"+line).length>3500){await say(chatId,message);message=line;}
-  else message+=(message===header?"":"\n\n")+line;
- }
- if(message)await say(chatId,message);
- if(errors.length)await say(chatId,"⚠️ Не все данные удалось получить:\n"+errors.slice(0,8).join("\n"));
-}
 
 function help(admin){
  return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/cheap — ТОП-30 самых дешёвых товаров во всех магазинах\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
@@ -157,16 +124,28 @@ export default async function handler(req,res){
   }else if(command==="cheap"||command==="top"){
    stage="read_stores_for_cheap";
    const stores=await getStores(chatId);
-   if(!stores.length){stage="send_reply";await say(chatId,"Сначала добавь магазины командой /add. Посмотреть список: /stores.");}
+   if(!stores.length){stage="send_reply";await say(chatId,"Сначала добавь магазины через меню «Добавить магазин».");}
    else{
-    stage="schedule_cheap_scan";
-    waitUntil(runCheapReport(chatId,stores).catch(async e=>{
-     console.error("[cheap] background scan failed: "+(e?.message||String(e)));
-     try{await say(chatId,"Не удалось завершить общий поиск дешёвых товаров: "+(e?.message||"неизвестная ошибка"));}catch(sendError){console.error("[cheap] notify failed: "+(sendError?.message||String(sendError)));}
-    }));
-    stage="send_reply";
-    await say(chatId,"🔎 Запустил поиск по всем "+stores.length+" добавленным магазинам. Просканирую каталог «В магазине» и пришлю общий ТОП-30 по возрастанию цены отдельным сообщением. Это может занять несколько минут.");
+    const activeKey="cheap_active:"+chatId;
+    const activeId=await getJson(activeKey,null);
+    const activeJob=activeId?await getJson("cheap_job:"+chatId+":"+activeId,null):null;
+    if(activeJob&&activeJob.status==="running"){
+     stage="send_reply";await say(chatId,"⏳ Проверка уже выполняется: "+activeJob.index+" из "+activeJob.stores.length+" магазинов. Повторно запускать её не нужно.");
+    }else{
+     const jobId=String(Date.now());
+     const job={status:"running",chatId:String(chatId),stores,index:0,products:[],scanned:0,categories:0,errors:[],startedAt:Date.now()};
+     stage="save_cheap_job";await setJson("cheap_job:"+chatId+":"+jobId,job);await setJson(activeKey,jobId);
+     stage="schedule_cheap_worker";
+     waitUntil(fetch("https://magnit-price-hunter-bot.vercel.app/api/cheap-worker",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+process.env.CRON_SECRET},body:JSON.stringify({chatId:String(chatId),jobId})}).then(async r=>{if(!r.ok)throw new Error("worker HTTP "+r.status);}).catch(async e=>{console.error("[cheap] worker kickoff failed: "+e.message);await say(chatId,"❌ Не удалось запустить проверку. Проверь CRON_SECRET в настройках Vercel.");}));
+     stage="send_reply";await say(chatId,"🔎 Запустил проверку текущего списка: "+stores.length+" магазинов. Магазины будут проверяться по одному отдельными заданиями, прогресс сохранится, а итоговый ТОП-30 придёт автоматически.");
+    }
    }
+  }else if(command==="cheapstatus"){
+   stage="read_cheap_status";
+   const activeId=await getJson("cheap_active:"+chatId,null);
+   const job=activeId?await getJson("cheap_job:"+chatId+":"+activeId,null):null;
+   stage="send_reply";
+   await say(chatId,job&&job.status==="running"?"⏳ Проверено "+job.index+" из "+job.stores.length+" магазинов. Найдено товаров: "+job.scanned+".":"Сейчас активной проверки нет. Нажми «Дешёвые товары», чтобы запустить проверку всего текущего списка.");
   }else if(command==="stores"){
    stage="read_stores";const stores=await getStores(chatId);
    stage="send_reply";await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\n"):"Магазинов пока нет. Добавь через /add адрес");
