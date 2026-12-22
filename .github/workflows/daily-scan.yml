@@ -1,8 +1,8 @@
 name: Magnit daily price scan
 
 on:
-  schedule:
-    - cron: "0 3 * * *"
+  # Manual-only during cutover. Enable the 03:00 UTC schedule after disabling
+  # the old Vercel Cron Job to avoid running the daily scan twice.
   workflow_dispatch:
 
 concurrency:
