@@ -1,51 +1,43 @@
-export default async function handler(req, res) {
-  if (req.method === "GET") {
-    return res.status(200).send("Magnit Hunter is running");
-  }
-
-  if (req.method !== "POST") {
-    return res.status(405).send("Method Not Allowed");
-  }
-
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-
-  if (!token) {
-    return res.status(500).send("Bot token is not configured");
-  }
-
-  try {
-    const message = req.body?.message;
-    const chatId = message?.chat?.id;
-    const text = message?.text || "";
-
-    if (!chatId) {
-      return res.status(200).send("OK");
-    }
-
-    let reply;
-
-    if (text === "/start") {
-      reply =
-        "Привет! Я Магнит Хантер 🛒\n\n" +
-        "Я буду искать товары в Магните за 1 ₽ " +
-        "и со скидкой от 70%.\n\n" +
-        "Мониторинг магазинов пока настраивается.";
-    } else {
-      reply = "Я на связи! Скоро начну отслеживать акции Магнита.";
-    }
-
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: reply
-      })
-    });
-
-    return res.status(200).send("OK");
-  } catch (error) {
-    console.error(error);
-    return res.status(500).send("Internal error");
-  }
+import {addChat,getStores,setStores} from "../lib/storage.js";
+import {findStoreByAddress} from "../lib/magnit.js";
+async function telegram(method,body){
+ const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+ const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram API error");return d;
+}
+async function say(chatId,text){return telegram("sendMessage",{chat_id:chatId,text,disable_web_page_preview:true});}
+export default async function handler(req,res){
+ if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
+ if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
+ if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Bot/storage is not configured");
+ const secret=process.env.TELEGRAM_WEBHOOK_SECRET;
+ if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
+ try{
+  const m=req.body?.message,chatId=m?.chat?.id,text=(m?.text||"").trim();
+  if(!chatId||!text)return res.status(200).send("OK");
+  await addChat(chatId);
+  if(text==="/start"||text==="/help"){
+   await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/help — помощь\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
+  }else if(text.startsWith("/add")){
+   const address=text.replace(/^\/add\s*/i,"").trim();
+   if(!address)return await say(chatId,"Укажи адрес. Пример: /add Москва, улица Ленина, 10");
+   const store=await findStoreByAddress(address),stores=await getStores(chatId);
+   if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
+   stores.push(store);await setStores(chatId,stores);
+   await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
+  }else if(text==="/stores"){
+   const stores=await getStores(chatId);
+   await say(chatId,stores.length?stores.map((s,i)=>(i+1)+". "+s.address+" (код "+s.storeCode+")").join("\n"):"Магазинов пока нет. Добавь через /add адрес");
+  }else if(text.startsWith("/delete")){
+   const i=Number(text.split(/\s+/)[1])-1,stores=await getStores(chatId);
+   if(!Number.isInteger(i)||i<0||i>=stores.length)return await say(chatId,"Укажи номер из /stores. Например /delete 1");
+   const removed=stores.splice(i,1)[0];await setStores(chatId,stores);await say(chatId,"Удалён магазин: "+removed.address);
+  }else if(text==="/scan"){
+   await say(chatId,"Проверка выполняется автоматически по расписанию. Частота зависит от тарифа Vercel: на Hobby — раз в сутки, на Pro/Enterprise можно настроить чаще.");
+  }else await say(chatId,"Неизвестная команда. Напиши /help.");
+  return res.status(200).send("OK");
+ }catch(e){
+  console.error(e);const id=req.body?.message?.chat?.id;
+  if(id){try{await say(id,"Ошибка: "+e.message)}catch{}}
+  return res.status(200).send("OK");
+ }
 }
