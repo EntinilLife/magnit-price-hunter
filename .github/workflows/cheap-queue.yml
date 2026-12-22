@@ -1,0 +1,39 @@
+name: Resume Magnit cheap scans
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: magnit-cheap-queue
+  cancel-in-progress: false
+
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Process queued scans until empty
+        env:
+          BOT_CRON_SECRET: ${{ secrets.BOT_CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BOT_CRON_SECRET}" ]; then
+            echo "Missing repository Actions secret BOT_CRON_SECRET"
+            exit 1
+          fi
+          while true; do
+            response=$(curl --silent --show-error --fail --max-time 280 \
+              -X POST "https://magnit-price-hunter-bot.vercel.app/api/cheap-worker" \
+              -H "Authorization: Bearer ${BOT_CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              --data '{"drain":true}')
+            echo "$response"
+            pending=$(echo "$response" | jq -r '.pending')
+            if [ "$pending" != "true" ]; then
+              echo "Queue is empty."
+              break
+            fi
+            sleep 2
+          done
