@@ -8,14 +8,14 @@ export default async function handler(req,res){
  if(req.method!=="GET"&&req.method!=="POST")return res.status(405).send("Method Not Allowed");
  if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
  if(!process.env.TELEGRAM_BOT_TOKEN)return res.status(500).send("Telegram token missing");
- const stats={chats:0,stores:0,products:0,alerts:0,errors:[]};
+ const stats={chats:0,stores:0,categoryCount:0,pagesScanned:0,products:0,alerts:0,errors:[]};
  try{
   const chats=await getChats();stats.chats=chats.length;
   for(const chatId of chats){
    for(const store of await getStores(chatId)){
     stats.stores++;
     try{
-     const result=await scanStore(store);stats.products+=result.products.length;
+     const result=await scanStore(store);stats.categoryCount+=result.categoryCount||0;stats.pagesScanned+=result.pagesScanned||0;stats.products+=result.products.length;
      for(const p of result.products){
       const qualifies=p.price===1||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
       if(!qualifies)continue;
