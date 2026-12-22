@@ -75,20 +75,20 @@ export default async function handler(req,res){
     }
    }
   }else if(command==="admin"){
-   if(!admin){stage="send_reply";return await say(chatId,"⛔ Эта команда доступна только администратору.");}
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Эта команда доступна только администратору.");return res.status(200).send("OK");}
    stage="send_reply";
    await say(chatId,"🛡 Админ-панель Магнит Хантер\n\n/allow 123456789 — разрешить доступ по Telegram ID\n/revoke 123456789 — закрыть доступ\n/users — список пользователей\n\nУзнать свой ID можно командой /id.");
   }else if(command==="id"){
    stage="send_reply";await say(chatId,"Твой Telegram ID: "+userId);
   }else if(command==="allow"){
-   if(!admin){stage="send_reply";return await say(chatId,"⛔ Только администратор может выдавать доступ.");}
-   if(!/^\d+$/.test(args)){stage="send_reply";return await say(chatId,"Формат: /allow 123456789");}
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Только администратор может выдавать доступ.");return res.status(200).send("OK");}
+   if(!/^\d+$/.test(args)){stage="send_reply";await say(chatId,"Формат: /allow 123456789");return res.status(200).send("OK");}
    stage="allow_user";const users=await addAllowedUser(args);
    stage="send_reply";await say(chatId,"✅ Доступ разрешён для ID "+args+". Всего допущено: "+users.length);
   }else if(command==="revoke"){
-   if(!admin){stage="send_reply";return await say(chatId,"⛔ Только администратор может отзывать доступ.");}
-   if(!/^\d+$/.test(args)){stage="send_reply";return await say(chatId,"Формат: /revoke 123456789");}
-   if(args===userId){stage="send_reply";return await say(chatId,"Нельзя удалить собственный доступ администратора.");}
+   if(!admin){stage="send_reply";await say(chatId,"⛔ Только администратор может отзывать доступ.");return res.status(200).send("OK");}
+   if(!/^\d+$/.test(args)){stage="send_reply";await say(chatId,"Формат: /revoke 123456789");return res.status(200).send("OK");}
+   if(args===userId){stage="send_reply";await say(chatId,"Нельзя удалить собственный доступ администратора.");return res.status(200).send("OK");}
    stage="revoke_user";const users=await removeAllowedUser(args);
    stage="send_reply";await say(chatId,"🚫 Доступ отозван для ID "+args+". Осталось допущено: "+users.length);
   }else if(command==="users"){
