@@ -1,7 +1,12 @@
 {
- "name":"magnit-price-hunter",
- "version":"1.0.0",
- "private":true,
- "type":"module",
- "engines":{"node":">=20"}
+  "name": "magnit-price-hunter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@vercel/functions": "^4.0.6"
+  }
 }

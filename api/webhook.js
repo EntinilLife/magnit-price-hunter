@@ -1,5 +1,6 @@
 import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
-import {findStoreByAddress} from "../lib/magnit.js";
+import {findStoreByAddress,scanStore} from "../lib/magnit.js";
+import {waitUntil} from "@vercel/functions";
 
 async function telegram(method,body){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{
@@ -25,8 +26,43 @@ function parseCommand(message){
   args:token?raw.slice(token.length).trim():""
  };
 }
+
+async function runCheapReport(chatId,stores){
+ const all=[],errors=[];
+ let scanned=0,categories=0;
+ for(const store of stores){
+  try{
+   const result=await scanStore(store);
+   scanned+=result.products.length;
+   categories+=result.categoryCount||0;
+   for(const p of result.products)all.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+   const failed=(result.categoryStats||[]).filter(c=>c.error);
+   if(failed.length)errors.push(store.address+": ошибки в "+failed.length+" категориях");
+  }catch(e){errors.push(store.address+": "+(e?.message||String(e)));}
+ }
+ const unique=new Map();
+ for(const p of all)unique.set(String(p.storeCode)+":"+String(p.id),p);
+ const ranked=[...unique.values()].sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
+ if(!ranked.length){
+  await say(chatId,errors.length?"Не удалось получить товары ни из одного магазина:\n"+errors.slice(0,8).join("\n"):"В выбранных магазинах товары не найдены.");
+  return;
+ }
+ const lines=ranked.map((p,i)=>{
+  const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";
+  return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo+"\n   📍 "+p.storeAddress;
+ });
+ const header="🏷 ТОП-"+ranked.length+" самых дешёвых товаров по всем магазинам\nПроверено товаров: "+scanned+" · категорий: "+categories+" · магазинов: "+stores.length+(errors.length?" · ошибок: "+errors.length:"")+"\n\n";
+ let message=header;
+ for(const line of lines){
+  if((message+"\n"+line).length>3500){await say(chatId,message);message=line;}
+  else message+=(message===header?"":"\n\n")+line;
+ }
+ if(message)await say(chatId,message);
+ if(errors.length)await say(chatId,"⚠️ Не все данные удалось получить:\n"+errors.slice(0,8).join("\n"));
+}
+
 function help(admin){
- return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
+ return "🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/cheap — ТОП-30 самых дешёвых товаров во всех магазинах\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.";
 }
 export default async function handler(req,res){
  if(req.method==="GET")return res.status(200).send("Magnit Hunter webhook ready");
@@ -112,6 +148,19 @@ export default async function handler(req,res){
      stage="track_chat";await addChat(chatId);
      stage="send_reply";await say(chatId,"✅ Магазин добавлен:\n"+store.address+"\nКод: "+store.storeCode+"\nТип каталога: "+(store.storeType||"express"));
     }
+   }
+  }else if(command==="cheap"||command==="top"){
+   stage="read_stores_for_cheap";
+   const stores=await getStores(chatId);
+   if(!stores.length){stage="send_reply";await say(chatId,"Сначала добавь магазины командой /add. Посмотреть список: /stores.");}
+   else{
+    stage="schedule_cheap_scan";
+    waitUntil(runCheapReport(chatId,stores).catch(async e=>{
+     console.error("[cheap] background scan failed: "+(e?.message||String(e)));
+     try{await say(chatId,"Не удалось завершить общий поиск дешёвых товаров: "+(e?.message||"неизвестная ошибка"));}catch(sendError){console.error("[cheap] notify failed: "+(sendError?.message||String(sendError)));}
+    }));
+    stage="send_reply";
+    await say(chatId,"🔎 Запустил поиск по всем "+stores.length+" добавленным магазинам. Просканирую каталог «В магазине» и пришлю общий ТОП-30 по возрастанию цены отдельным сообщением. Это может занять несколько минут.");
    }
   }else if(command==="stores"){
    stage="read_stores";const stores=await getStores(chatId);
