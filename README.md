@@ -1,0 +1,1 @@
+# magnit-price-hunter
