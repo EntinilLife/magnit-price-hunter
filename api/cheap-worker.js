@@ -1,0 +1,52 @@
+import {getJson,setJson} from "../lib/storage.js";
+import {scanStore} from "../lib/magnit.js";
+import {waitUntil} from "@vercel/functions";
+
+async function send(chatId,text){
+ const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true}),signal:AbortSignal.timeout(8000)});
+ const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
+}
+async function processJob(chatId,jobId){
+ const key="cheap_job:"+chatId+":"+jobId,activeKey="cheap_active:"+chatId;
+ const job=await getJson(key,null);
+ if(!job||job.status!=="running")return;
+ const store=job.stores[job.index];
+ if(store){
+  try{
+   const result=await scanStore(store);
+   job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
+   for(const p of result.products)job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+   const failed=(result.categoryStats||[]).filter(c=>c.error);
+   if(failed.length)job.errors.push(store.address+": ошибки в "+failed.length+" категориях");
+  }catch(e){job.errors.push(store.address+": "+(e?.message||String(e)));}
+  job.index++;
+  await setJson(key,job);
+  if(job.index%5===0)await send(chatId,"📊 Проверка: "+job.index+" из "+job.stores.length+" магазинов. Найдено товаров: "+job.scanned+".");
+ }
+ if(job.index<job.stores.length){
+  const next=await fetch("https://magnit-price-hunter-bot.vercel.app/api/cheap-worker",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+process.env.CRON_SECRET},body:JSON.stringify({chatId,jobId})});
+  if(!next.ok)throw new Error("Не удалось передать очередь следующему заданию: HTTP "+next.status);
+  return;
+ }
+ const unique=new Map();
+ for(const p of job.products)unique.set(String(p.storeCode)+":"+String(p.id),p);
+ const ranked=[...unique.values()].sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0)).slice(0,30);
+ if(!ranked.length)await send(chatId,job.errors.length?"Не удалось получить товары ни из одного магазина:\n"+job.errors.slice(0,8).join("\n"):"В выбранных магазинах товары не найдены.");
+ else{
+  const lines=ranked.map((p,i)=>{const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo+"\n   📍 "+p.storeAddress;});
+  let message="🏷 ТОП-"+ranked.length+" самых дешёвых товаров по всем магазинам\nПроверено товаров: "+job.scanned+" · категорий: "+job.categories+" · магазинов: "+job.stores.length+(job.errors.length?" · ошибок: "+job.errors.length:"")+"\n\n";
+  for(const line of lines){if((message+"\n"+line).length>3500){await send(chatId,message);message=line;}else message+=(message.endsWith("\n\n")?"":"\n\n")+line;}
+  if(message)await send(chatId,message);
+  if(job.errors.length)await send(chatId,"⚠️ Не все данные удалось получить:\n"+job.errors.slice(0,8).join("\n"));
+ }
+ job.status="done";job.finishedAt=Date.now();job.products=[];await setJson(key,job);await setJson(activeKey,null);
+}
+export default async function handler(req,res){
+ if(req.method!=="POST")return res.status(405).send("Method Not Allowed");
+ if(!process.env.CRON_SECRET||req.headers.authorization!=="Bearer "+process.env.CRON_SECRET)return res.status(401).send("Unauthorized");
+ if(!process.env.TELEGRAM_BOT_TOKEN||!process.env.UPSTASH_REDIS_REST_URL||!process.env.UPSTASH_REDIS_REST_TOKEN)return res.status(500).send("Worker is not configured");
+ const {chatId,jobId}=req.body||{};
+ if(!chatId||!jobId)return res.status(400).send("chatId and jobId required");
+ res.status(202).json({ok:true,accepted:true});
+ waitUntil(processJob(String(chatId),String(jobId)).catch(async e=>{console.error("[cheap-worker] "+(e?.message||String(e)));try{await send(String(chatId),"❌ Проверка остановилась: "+(e?.message||"ошибка worker")+". Запусти её повторно кнопкой «Дешёвые товары».");}catch{}}));
+}
