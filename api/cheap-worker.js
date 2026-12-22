@@ -15,8 +15,12 @@ async function processJob(chatId,jobId){
   try{
    const result=await scanStore(store);
    job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
-   for(const p of result.products)job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
-   job.products.sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0));
+   for(const p of result.products){
+    if(job.mode==="profitable"&&!((p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price)))continue;
+    job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+   }
+   const rank=(a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0);
+   job.products.sort(rank);
    if(job.products.length>30)job.products.length=30;
    const failed=(result.categoryStats||[]).filter(c=>c.error);
    if(failed.length)job.errors.push(store.address+": ошибки в "+failed.length+" категориях");
