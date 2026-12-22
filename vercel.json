@@ -8,6 +8,9 @@
   "functions": {
     "api/cron.js": {
       "maxDuration": 300
+    },
+    "api/webhook.js": {
+      "maxDuration": 300
     }
   }
 }
