@@ -11,7 +11,6 @@ export default {
       return response(404, "Not Found");
     }
 
-
     if (request.method === "GET") {
       return response(200, "Magnit Hunter Cloudflare webhook ready");
     }
@@ -52,7 +51,14 @@ export default {
       }
     };
 
-    await webhook(req, res, env);
-    return response(statusCode, responseBody, contentType);
+    try {
+      await webhook(req, res, env);
+      return response(statusCode, responseBody, contentType);
+    } catch (error) {
+      // Preserve the actual runtime exception in Cloudflare logs instead of
+      // letting the platform emit only an opaque 500 event.
+      console.error("[worker] unhandled webhook exception", error?.stack || error?.message || String(error));
+      return response(500, "Internal webhook error");
+    }
   }
 };
