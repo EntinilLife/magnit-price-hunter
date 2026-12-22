@@ -1,0 +1,24 @@
+name: Validate Cloudflare Worker
+
+on:
+  pull_request:
+  push:
+    branches: [main, cloudflare-worker-migration]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: |
+          set -euo pipefail
+          node --check worker.js
+          find api lib scripts -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Bundle Worker with Wrangler
+        run: |
+          npm install
+          npx wrangler deploy --dry-run --outdir=/tmp/magnit-worker-dist
