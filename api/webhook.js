@@ -16,9 +16,11 @@ export default async function handler(req,res){
  const secret=process.env.TELEGRAM_WEBHOOK_SECRET;
  if(secret&&req.headers["x-telegram-bot-api-secret-token"]!==secret)return res.status(401).send("Unauthorized");
  try{
-  const m=req.body?.message,chatId=m?.chat?.id,user=m?.from,text=(m?.text||"").trim();
-  const commandMatch=text.match(/^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?/i);
-  const command=commandMatch?.[1]?.toLowerCase()||"";
+  const m=req.body?.message,chatId=m?.chat?.id,user=m?.from;
+  const rawText=String(m?.text??m?.caption??"");
+  const text=rawText.trim();
+  const commandToken=text.match(/^\/[^\s]+/);
+  const command=commandToken?commandToken[0].slice(1).split("@")[0].toLowerCase():"";
   if(!chatId||!text)return res.status(200).send("OK");
   const admin=isAdmin(user),userId=String(user?.id||chatId);
   if(admin)await addAllowedUser(userId);
@@ -53,7 +55,7 @@ export default async function handler(req,res){
   }else if(text==="/start"||text==="/help"){
    await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
   }else if(command==="add"){
-   const address=commandMatch?text.slice(commandMatch[0].length).trim():"";
+   const address=commandToken?text.slice(commandToken[0].length).trim():"";
    if(!address)return await say(chatId,"Укажи адрес. Пример: /add Москва, улица Ленина, 10");
    const store=await findStoreByAddress(address),stores=await getStores(chatId);
    if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
