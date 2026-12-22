@@ -19,8 +19,9 @@ export default async function handler(req,res){
   const m=req.body?.message,chatId=m?.chat?.id,user=m?.from;
   const rawText=String(m?.text??m?.caption??"");
   const text=rawText.trim();
-  const commandToken=text.match(/^\/[^\s]+/);
-  const command=commandToken?commandToken[0].slice(1).split("@")[0].toLowerCase():"";
+  const botCommandEntity=(m?.entities||[]).find(e=>e.type==="bot_command"&&e.offset===0);
+  const commandToken=botCommandEntity?rawText.slice(0,botCommandEntity.length):(text.match(/^\/[^\s]+/)||[])[0]||"";
+  const command=commandToken?commandToken.slice(1).split("@")[0].toLowerCase():"";
   if(!chatId||!text)return res.status(200).send("OK");
   const admin=isAdmin(user),userId=String(user?.id||chatId);
   if(admin)await addAllowedUser(userId);
@@ -55,8 +56,11 @@ export default async function handler(req,res){
   }else if(text==="/start"||text==="/help"){
    await say(chatId,"🛒 Магнит Хантер\n\n/add Москва, улица Ленина, 10 — добавить магазин\n/stores — список магазинов\n/delete 1 — удалить магазин\n/scan — подсказка по проверке\n/id — мой Telegram ID\n/help — помощь"+(admin?"\n/admin — панель администратора":"")+"\n\nИщу товары за 1 ₽ и скидки от 70% в основном каталоге выбранного магазина.");
   }else if(command==="add"){
-   const address=commandToken?text.slice(commandToken[0].length).trim():"";
-   if(!address)return await say(chatId,"Укажи адрес. Пример: /add Москва, улица Ленина, 10");
+   const address=commandToken?rawText.slice(commandToken.length).replace(/^[\s\u200B\uFEFF]+/u,"").trim():"";
+   if(!address){
+    console.error("ADD_EMPTY_ADDRESS",JSON.stringify({rawText,entities:m?.entities||[],commandToken,caption:!!m?.caption}));
+    return await say(chatId,"Не удалось прочитать адрес. Telegram передал команду: "+JSON.stringify(rawText));
+   }
    const store=await findStoreByAddress(address),stores=await getStores(chatId);
    if(stores.some(s=>s.storeCode===store.storeCode))return await say(chatId,"Магазин уже добавлен: "+store.address);
    stores.push(store);await setStores(chatId,stores);
