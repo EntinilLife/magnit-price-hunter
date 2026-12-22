@@ -40,7 +40,7 @@ async function processJob(chatId,jobId){
  if(!ranked.length)await send(chatId,job.errors.length?"Не удалось получить товары ни из одного магазина:\n"+job.errors.slice(0,8).join("\n"):"В выбранных магазинах товары не найдены.");
  else{
   const lines=ranked.map((p,i)=>{const promo=p.oldPrice&&p.oldPrice>p.price?" (было "+p.oldPrice.toFixed(2)+" ₽, скидка "+(p.discount||0)+"%)":"";return (i+1)+". "+p.name+" — "+p.price.toFixed(2)+" ₽"+promo+"\n   📍 "+p.storeAddress;});
-  let message="🏷 ТОП-"+ranked.length+" самых дешёвых товаров по всем магазинам\nПроверено товаров: "+job.scanned+" · категорий: "+job.categories+" · магазинов: "+job.stores.length+(job.errors.length?" · ошибок: "+job.errors.length:"")+"\n\n";
+  let message=(job.mode==="profitable"?"🔥 ТОП-"+ranked.length+" самых выгодных товаров (скидка от 70% или цена до 1 ₽)":"🏷 ТОП-"+ranked.length+" самых дешёвых товаров")+" по всем магазинам\\nПроверено товаров: "+job.scanned+" · категорий: "+job.categories+" · магазинов: "+job.stores.length+(job.errors.length?" · ошибок: "+job.errors.length:"")+"\\n\\n";
   for(const line of lines){if((message+"\n"+line).length>3500){await send(chatId,message);message=line;}else message+=(message.endsWith("\n\n")?"":"\n\n")+line;}
   if(message)await send(chatId,message);
   if(job.errors.length)await send(chatId,"⚠️ Не все данные удалось получить:\n"+job.errors.slice(0,8).join("\n"));
