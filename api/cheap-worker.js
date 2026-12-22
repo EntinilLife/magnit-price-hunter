@@ -3,8 +3,14 @@ import {scanStore} from "../lib/magnit.js";
 import {waitUntil} from "@vercel/functions";
 
 async function send(chatId,text){
- const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true}),signal:AbortSignal.timeout(8000)});
- const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
+ const chars=Array.from(String(text??""));
+ const chunks=[];
+ while(chars.length)chunks.push(chars.splice(0,3500).join(""));
+ if(!chunks.length)chunks.push(" ");
+ for(const chunk of chunks){
+  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text:chunk,disable_web_page_preview:true}),signal:AbortSignal.timeout(8000)});
+  const d=await r.json();if(!d.ok)throw new Error(d.description||"Telegram send failed");
+ }
 }
 async function processJob(chatId,jobId){
  const key="cheap_job:"+chatId+":"+jobId,activeKey="cheap_active:"+chatId;
@@ -68,10 +74,16 @@ async function processJob(chatId,jobId){
  const goodStores=(Array.isArray(job.offerStores)?job.offerStores:[]).filter(entry=>entry.products&&entry.products.length);
  if(goodStores.length){
   await setJson("cheap_result:"+chatId+":"+jobId,{expiresAt:Date.now()+7*24*60*60*1000,mode:job.mode,stores:goodStores});
-  const buttons=goodStores.map((entry,index)=>({text:"🏪 "+(index+1)+". "+entry.storeAddress.slice(0,42),callback_data:"shop:"+jobId+":"+index}));
-  const keyboard=[];for(let i=0;i<buttons.length;i+=2)keyboard.push(buttons.slice(i,i+2));
-  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text:"🏬 Магазины, где найдены действительно выгодные предложения (до 1 ₽ или скидка от 70%). Нажми на магазин, чтобы получить только его товары:",reply_markup:{inline_keyboard:keyboard}}),signal:AbortSignal.timeout(8000)});
-  const d=await r.json();if(!d.ok)throw new Error(d.description||"Не удалось отправить кнопки магазинов");
+  const pageSize=10;
+  const pages=Math.ceil(goodStores.length/pageSize);
+  for(let page=0;page<pages;page++){
+   const slice=goodStores.slice(page*pageSize,(page+1)*pageSize);
+   const buttons=slice.map((entry,offset)=>({text:"🏪 "+(page*pageSize+offset+1)+". "+String(entry.storeAddress||"Магазин").slice(0,36),callback_data:"shop:"+jobId+":"+(page*pageSize+offset)}));
+   const keyboard=[];for(let i=0;i<buttons.length;i+=2)keyboard.push(buttons.slice(i,i+2));
+   const label="🏬 Магазины с выгодными предложениями"+(pages>1?" · страница "+(page+1)+" из "+pages:"")+"\nНажми на магазин, чтобы получить только его товары:";
+   const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text:label,reply_markup:{inline_keyboard:keyboard}}),signal:AbortSignal.timeout(8000)});
+   const d=await r.json();if(!d.ok)throw new Error(d.description||"Не удалось отправить страницу кнопок магазинов");
+  }
  }else{
   await send(chatId,"🏬 Магазинов с предложениями по критериям до 1 ₽ или скидка от 70% не найдено. Для поиска таких предложений запусти «Выгодные товары».");
  }
