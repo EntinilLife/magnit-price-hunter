@@ -126,7 +126,8 @@ export default async function handler(req,res){
    const stores=await getStores(chatId);
    if(!stores.length){stage="send_reply";await say(chatId,"Сначала добавь магазины через меню «Добавить магазин».");}
    else{
-    const mode=(command==="profitable"||command==="deals")?"profitable":"cheap";\n    const activeKey="cheap_active:"+chatId;
+    const mode=(command==="profitable"||command==="deals")?"profitable":"cheap";
+    const activeKey="cheap_active:"+chatId;
     const activeId=await getJson(activeKey,null);
     const activeJob=activeId?await getJson("cheap_job:"+chatId+":"+activeId,null):null;
     if(activeJob&&activeJob.status==="running"){
