@@ -77,6 +77,8 @@ export default async function handler(req,res){
   let {text,command,args}=parseCommand(m);
   const buttons={"🏷 Дешёвые товары":"cheap","🏪 Мои магазины":"stores","➕ Добавить магазин":"add","🗑 Удалить магазин":"delete","🆔 Мой ID":"id","❓ Помощь":"help"};
   if(!command&&buttons[text]){command=buttons[text];args="";}
+  const deleteButton=text.match(/^🗑 Удалить магазин (\d+)$/);
+  if(!command&&deleteButton){command="delete";args=deleteButton[1];}
   if(!chatId||!text)return res.status(200).send("OK");
   const admin=isAdmin(user),userId=String(user?.id||chatId);
   stage="check_access";
@@ -176,8 +178,8 @@ export default async function handler(req,res){
     if(!Number.isInteger(n)||n<0||n>=stores.length){stage="send_reply";await say(chatId,"Укажи номер из списка магазинов.");}
     else{const removed=stores.splice(n,1)[0];stage="save_stores";await setStores(chatId,stores);stage="send_reply";await say(chatId,"🗑 Удалён магазин: "+removed.address);}
    }else{
-    stage="save_pending_delete";await setJson("pending_delete:"+chatId,{userId,createdAt:Date.now()});
-    stage="send_reply";await say(chatId,"Какой магазин удалить? Отправь номер:\n"+stores.map((s,i)=>(i+1)+". "+s.address).join("\n"));
+    const rows=stores.map((s,i)=>[{text:"🗑 Удалить магазин "+(i+1)}]);
+    stage="send_reply";await say(chatId,"Выбери магазин, который нужно удалить:",{reply_markup:{keyboard:rows,resize_keyboard:true,is_persistent:true}});
    }
   }else if(command==="scan"){
    stage="send_reply";await say(chatId,"Проверка выполняется автоматически по расписанию. Частота зависит от тарифа Vercel.");
