@@ -16,6 +16,8 @@ async function processJob(chatId,jobId){
    const result=await scanStore(store);
    job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
    for(const p of result.products)job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+   job.products.sort((a,b)=>a.price-b.price||(b.discount||0)-(a.discount||0));
+   if(job.products.length>30)job.products.length=30;
    const failed=(result.categoryStats||[]).filter(c=>c.error);
    if(failed.length)job.errors.push(store.address+": ошибки в "+failed.length+" категориях");
   }catch(e){job.errors.push(store.address+": "+(e?.message||String(e)));}
