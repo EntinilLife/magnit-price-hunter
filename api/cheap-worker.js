@@ -16,34 +16,44 @@ async function processJob(chatId,jobId){
  const job=await getJson(key,null);
  if(!job||job.status!=="running")return;
  const startedAt=Date.now();
+ const STORE_SCAN_CONCURRENCY=2;
+ const qualifies=p=>(p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
+ const rank=(a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0);
  while(job.index<job.stores.length&&Date.now()-startedAt<240000){
-  const store=job.stores[job.index];
-  if(store){
-  let storeProducts=[];
-  try{
-   const result=await scanStore(store);
-   job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
-   const qualifies=p=>(p.price>=0&&p.price<=1)||(p.discount!=null&&p.discount>=70&&p.oldPrice!=null&&p.oldPrice>p.price);
-   const offerProducts=result.products.filter(qualifies).sort((a,b)=>(b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price).slice(0,5);
-   if(!Array.isArray(job.offerStores))job.offerStores=[];
-   job.offerStores.push({storeAddress:store.address,storeCode:store.storeCode,products:offerProducts.map(p=>({...p,storeAddress:store.address,storeCode:store.storeCode}))});
-   for(const p of result.products){
-    if(job.mode==="profitable"&&!qualifies(p))continue;
-    job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+  const batchStart=job.index;
+  const batch=job.stores.slice(batchStart,batchStart+STORE_SCAN_CONCURRENCY);
+  const results=await Promise.all(batch.map(async store=>{
+   if(!store)return {store,result:null,error:null};
+   try{return {store,result:await scanStore(store),error:null};}
+   catch(e){return {store,result:null,error:e?.message||String(e)};}
+  }));
+  for(const entry of results){
+   const store=entry.store;
+   if(!store){job.index++;continue;}
+   let storeProducts=[];
+   if(entry.error){
+    job.errors.push(store.address+": "+entry.error);
+   }else if(entry.result){
+    const result=entry.result;
+    job.scanned+=result.products.length;job.categories+=result.categoryCount||0;
+    const storeQualifying=result.products.filter(qualifies);
+    const offerProducts=storeQualifying.slice().sort(rank).slice(0,5);
+    if(!Array.isArray(job.offerStores))job.offerStores=[];
+    job.offerStores.push({storeAddress:store.address,storeCode:store.storeCode,products:offerProducts.map(p=>({...p,storeAddress:store.address,storeCode:store.storeCode}))});
+    const eligible=job.mode==="profitable"?storeQualifying:result.products;
+    storeProducts=eligible.slice().sort(rank).slice(0,5).map(p=>({...p,storeAddress:store.address,storeCode:store.storeCode}));
+    for(const p of eligible)job.products.push({...p,storeAddress:store.address,storeCode:store.storeCode});
+    job.products.sort(rank);
+    if(job.products.length>30)job.products.length=30;
+    const failed=(result.categoryStats||[]).filter(c=>c.error);
+    if(failed.length)job.errors.push(store.address+": ошибки в "+failed.length+" категориях");
    }
-   const rank=(a,b)=>job.mode==="profitable"?((b.discount||((b.price<=1)?100:0))-(a.discount||((a.price<=1)?100:0))||a.price-b.price):a.price-b.price||(b.discount||0)-(a.discount||0);
-   storeProducts=job.products.filter(p=>String(p.storeCode)===String(store.storeCode)).sort(rank).slice(0,5);
-   job.products.sort(rank);
-   if(job.products.length>30)job.products.length=30;
-   const failed=(result.categoryStats||[]).filter(c=>c.error);
-   if(failed.length)job.errors.push(store.address+": ошибки в "+failed.length+" категориях");
-  }catch(e){job.errors.push(store.address+": "+(e?.message||String(e)));}
-  if(!Array.isArray(job.storeTops))job.storeTops=[];
-  job.storeTops.push({storeAddress:store.address,storeCode:store.storeCode,products:storeProducts});
-  job.index++;
+   if(!Array.isArray(job.storeTops))job.storeTops=[];
+   job.storeTops.push({storeAddress:store.address,storeCode:store.storeCode,products:storeProducts});
+   job.index++;
+  }
   await setJson(key,job);
-  if(job.index%5===0)await send(chatId,"📊 Проверка: "+job.index+" из "+job.stores.length+" магазинов. Найдено товаров: "+job.scanned+".");
- }
+  if(Math.floor(batchStart/5)<Math.floor(job.index/5))await send(chatId,"📊 Проверка: "+job.index+" из "+job.stores.length+" магазинов. Найдено товаров: "+job.scanned+".");
  }
  if(job.index<job.stores.length)return {pending:true};
  const unique=new Map();
