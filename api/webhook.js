@@ -15,14 +15,14 @@ function splitTelegramText(value,max=3500){
  const text=String(value??"");
  const chunks=[];
  let current="";
- for(const line of text.split("\\n")){
+ for(const line of text.split("\n")){
   const parts=Array.from(line);
   if(parts.length>max){
    if(current){chunks.push(current);current="";}
    while(parts.length)chunks.push(parts.splice(0,max).join(""));
    continue;
   }
-  const candidate=current?current+"\\n"+line:line;
+  const candidate=current?current+"\n"+line:line;
   if(Array.from(candidate).length>max){if(current)chunks.push(current);current=line;}
   else current=candidate;
  }
