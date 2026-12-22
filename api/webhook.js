@@ -1,6 +1,5 @@
 import {addChat,getStores,setStores,addAllowedUser,removeAllowedUser,getAllowedUsers,getJson,setJson} from "../lib/storage.js";
 import {findStoreByAddress,scanStore} from "../lib/magnit.js";
-import {waitUntil} from "@vercel/functions";
 
 async function telegram(method,body){
  const r=await fetch("https://api.telegram.org/bot"+process.env.TELEGRAM_BOT_TOKEN+"/"+method,{
@@ -184,9 +183,7 @@ export default async function handler(req,res){
      const jobId=String(Date.now());
      const job={status:"running",mode,chatId:String(chatId),stores,index:0,products:[],scanned:0,categories:0,errors:[],startedAt:Date.now()};
      stage="save_cheap_job";await setJson("cheap_job:"+chatId+":"+jobId,job);await setJson(activeKey,jobId);
-     stage="schedule_cheap_worker";
-     waitUntil(fetch("https://magnit-price-hunter-bot.vercel.app/api/cheap-worker",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+process.env.CRON_SECRET},body:JSON.stringify({chatId:String(chatId),jobId})}).then(async r=>{if(!r.ok)throw new Error("worker HTTP "+r.status);}).catch(async e=>{console.error("[cheap] worker kickoff failed: "+e.message);await say(chatId,"❌ Не удалось запустить проверку. Проверь CRON_SECRET в настройках Vercel.");}));
-     stage="send_reply";await say(chatId,(mode==="profitable"?"🔥 Запустил поиск выгодных товаров (скидка от 70% или цена до 1 ₽) по ":"🔎 Запустил поиск самых дешёвых товаров по ")+stores.length+" магазинам. Проверка сохранит прогресс и пришлёт отдельный ТОП-30.");
+     stage="send_reply";await say(chatId,(mode==="profitable"?"🔥 Добавил поиск выгодных товаров (скидка от 70% или цена до 1 ₽) по ":"🔎 Добавил поиск самых дешёвых товаров по ")+stores.length+" магазинам в очередь. Сканирование начнётся автоматически, обычно в течение 5 минут, и пришлёт отдельный ТОП-30.");
     }
    }
   }else if(command==="cheapstatus"){
